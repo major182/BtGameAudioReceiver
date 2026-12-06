@@ -86,6 +86,7 @@ gh pr checks <番号>                                        # ④ 実行 ID（r
 | 02 | [技術選定書](docs/02_tech-stack.md) | 使用技術と、選んだ理由・選ばなかった理由 |
 | 03 | [テスト仕様書](docs/03_test-spec.md) | テストの区分・観点の出し方・観点表と要件の対応の正 |
 | 04 | [調査・試作の計画](docs/04_investigation-plan.md) | 本体を作る前の調査の段階と結果 |
+| 05 | [調査報告書](docs/05_investigation-report.md) | Switch 2 のペアリング失敗の原因の調査（仮説・試験・結果・考察） |
 
 DB・画面・API・デプロイの設計書は、必要になったら追加する。
 
