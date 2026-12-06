@@ -1,0 +1,29 @@
+# 秘密のファイル
+.env
+.env.*
+!.env.example
+*.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+*.pem
+*.key
+*.sql.gz
+*.dump
+
+# OS・エディタ
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Bluetooth の通信の記録（機器のアドレスが入る）
+*.btsnoop
+*.etl
+*.pcap
+*.pcapng
+*.cfa
+
+# 言語・ツールの生成物は、技術を決めたらここに足す
