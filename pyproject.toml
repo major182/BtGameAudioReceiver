@@ -1,0 +1,50 @@
+[project]
+name = "btgamereceiver"
+version = "0.1.0"
+description = "ゲーム機の Bluetooth オーディオを Windows の PC で受けて流すツール"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "PySide6==6.12.1",
+    "winrt-runtime==4.2.1",
+    "winrt-Windows.Foundation==4!10.0.28000.2957",
+    "winrt-Windows.Foundation.Collections==4!10.0.28000.2957",
+    "winrt-Windows.Media.Audio==4!10.0.28000.2957",
+    "winrt-Windows.Devices.Enumeration==4!10.0.28000.2957",
+]
+
+[project.scripts]
+btgamereceiver = "btgamereceiver.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+# 日本語のコメント・文字列で全角の記号を使うため
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+# WinRT・Qt の部分は型の情報が不完全なため、純粋なロジック（core）を厳しく見る
+[[tool.mypy.overrides]]
+module = ["winrt.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=btgamereceiver.core --cov-branch --cov-report=term-missing --cov-fail-under=90"
