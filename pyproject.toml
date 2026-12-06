@@ -11,6 +11,9 @@ dependencies = [
     "winrt-Windows.Foundation.Collections==4!10.0.28000.2957",
     "winrt-Windows.Media.Audio==4!10.0.28000.2957",
     "winrt-Windows.Devices.Enumeration==4!10.0.28000.2957",
+    "winrt-windows-devices-bluetooth==4!10.0.28000.2957",
+    "winrt-windows-devices-bluetooth-rfcomm==4!10.0.28000.2957",
+    "winrt-windows-storage-streams==4!10.0.28000.2957",
 ]
 
 [project.scripts]

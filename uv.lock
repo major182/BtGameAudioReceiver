@@ -72,10 +72,13 @@ source = { editable = "." }
 dependencies = [
     { name = "pyside6" },
     { name = "winrt-runtime" },
+    { name = "winrt-windows-devices-bluetooth" },
+    { name = "winrt-windows-devices-bluetooth-rfcomm" },
     { name = "winrt-windows-devices-enumeration" },
     { name = "winrt-windows-foundation" },
     { name = "winrt-windows-foundation-collections" },
     { name = "winrt-windows-media-audio" },
+    { name = "winrt-windows-storage-streams" },
 ]
 
 [package.dev-dependencies]
@@ -90,10 +93,13 @@ dev = [
 requires-dist = [
     { name = "pyside6", specifier = "==6.12.1" },
     { name = "winrt-runtime", specifier = "==4.2.1" },
+    { name = "winrt-windows-devices-bluetooth", specifier = "==4!10.0.28000.2957" },
+    { name = "winrt-windows-devices-bluetooth-rfcomm", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-devices-enumeration", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-foundation", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-foundation-collections", specifier = "==4!10.0.28000.2957" },
     { name = "winrt-windows-media-audio", specifier = "==4!10.0.28000.2957" },
+    { name = "winrt-windows-storage-streams", specifier = "==4!10.0.28000.2957" },
 ]
 
 [package.metadata.requires-dev]
@@ -450,6 +456,36 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/97/cd/8231cda15a6e2f0d21c252cb5f26ce51117bf15f8f4c0ff76839dbe2d603/winrt_runtime-4.2.1-cp314-cp314t-win32.whl", hash = "sha256:8125fbc026783f8aa251e1bbeba54999b6a23e69dc4cedda2e97a9c43541b803", size = 220439, upload-time = "2026-11-23T23:13:40.91Z" },
     { url = "https://files.pythonhosted.org/packages/5e/39/2b2367e40e9c696a700bcd6642c094d6ef43127a1d8a11066f53063a82a6/winrt_runtime-4.2.1-cp314-cp314t-win_amd64.whl", hash = "sha256:a74e160e7d6dce4f526fd8f8e9b1caef89c4bbd85635c86380900f09c604a701", size = 269502, upload-time = "2026-11-23T23:13:42.409Z" },
     { url = "https://files.pythonhosted.org/packages/0e/de/68203f7ad83650ff9a3ec480bd7eb2008a2f47223f4f35f994bf251b6ca6/winrt_runtime-4.2.1-cp314-cp314t-win_arm64.whl", hash = "sha256:7d513c7d6913640204dfb722a48333c0270f4d662baa3d548ce7f1f7714c3bbf", size = 254998, upload-time = "2026-11-23T23:13:43.768Z" },
+]
+
+[[package]]
+name = "winrt-windows-devices-bluetooth"
+version = "4!10.0.28000.2957"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+    { name = "winrt-windows-storage-streams" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/65/d5/53e1692a439ad8a15e72ca2e5982517df79f44d2a82669ec4ac6d6e3f884/winrt_windows_devices_bluetooth-4!10.0.28000.2957.tar.gz", hash = "sha256:50fda25dcca0c4bada5acdf39e24f8da8a2ed85c5b98b3aba301815ca5181315", size = 21303, upload-time = "2026-10-31T23:43:52.304Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/02/39/e7b417102abaff5d5509b43e3b5fd515d9dac8392f54ec2d973522b47116/winrt_windows_devices_bluetooth-4!10.0.28000.2957-py3-none-any.whl", hash = "sha256:e39bcddf747396e2da78cb8c3d00c3e51214e5f1a9dc213fc009434c5264bbea", size = 25179, upload-time = "2026-10-31T23:38:50.19Z" },
+]
+
+[[package]]
+name = "winrt-windows-devices-bluetooth-rfcomm"
+version = "4!10.0.28000.2957"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "winrt-runtime" },
+    { name = "winrt-windows-foundation" },
+    { name = "winrt-windows-foundation-collections" },
+    { name = "winrt-windows-storage-streams" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/22/5b/75e73d21ad70726b1ea3cc497ff9c97f3f70fc934a9e8bb2653cbe86d946/winrt_windows_devices_bluetooth_rfcomm-4!10.0.28000.2957.tar.gz", hash = "sha256:290d24bd3290efbf86c72f02216086b3006388f7cf999ccec051a20d005469e6", size = 9111, upload-time = "2026-10-31T23:43:55.508Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ce/43/abc95eafebbb8276aee90219b2c559fdc70eb14a2f67be2fdb6472f558a2/winrt_windows_devices_bluetooth_rfcomm-4!10.0.28000.2957-py3-none-any.whl", hash = "sha256:7d7f34e6d9851531c00b6e1e10330705ad0cd8bf1b88a3693c70a1db74a75e9f", size = 11071, upload-time = "2026-10-31T23:38:54.104Z" },
 ]
 
 [[package]]
