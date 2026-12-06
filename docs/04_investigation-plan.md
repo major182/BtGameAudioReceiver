@@ -77,6 +77,7 @@ Get-PnpDevice -Class Bluetooth | Where-Object Status -eq OK | Select-Object Frie
 |---|---|---|
 | 2026-12-06 | S-1 | ②に当たる。Switch 2 の一覧に PC は出る（CoD は一覧の妨げになっていない）。Switch 2 側からペアリングすると失敗する。PC 側の一覧に Switch 2 は出ない（Switch 2 は受ける側として名乗らないため、想定どおり） |
 | 2026-12-06 | S-2 | Realtek 製（`USB\VID_0BDA&PID_B00C`）。USB でつながっているので方式2を使える見込み。BTHPORT のレジストリに CoD の設定（`COD Major`・`COD Type`）はない（Windows の既定のまま） |
+| 2026-12-06 | S-3 | 原因を特定。ペアリングは成功するが、直後の音の通り道（AVDTP）の接続を Windows が 15 秒保留した後に断る（その時点で Switch 2 に対して音の受け取りが有効でないため）。途中で、汎用のドライバーによる部品の時間切れと、「デバイスを追加する」画面の探索による呼び出しの失敗も見つけて対処した。詳細は [05 調査報告書](05_investigation-report.md) |
 
 ## 9. 改訂履歴
 
@@ -84,3 +85,4 @@ Get-PnpDevice -Class Bluetooth | Where-Object Status -eq OK | Select-Object Frie
 |---|---|---|
 | 0.1 | 2026-12-06 | 初版 |
 | 0.2 | 2026-12-06 | S-1・S-2 の結果を記録 |
+| 0.3 | 2026-12-06 | S-3 の結果を記録（詳細は 05 調査報告書） |
