@@ -75,10 +75,12 @@ Get-PnpDevice -Class Bluetooth | Where-Object Status -eq OK | Select-Object Frie
 
 | 日付 | 段階 | 結果 |
 |---|---|---|
-| | | |
+| 2026-12-06 | S-1 | ②に当たる。Switch 2 の一覧に PC は出る（CoD は一覧の妨げになっていない）。Switch 2 側からペアリングすると失敗する。PC 側の一覧に Switch 2 は出ない（Switch 2 は受ける側として名乗らないため、想定どおり） |
+| 2026-12-06 | S-2 | Realtek 製（`USB\VID_0BDA&PID_B00C`）。USB でつながっているので方式2を使える見込み。BTHPORT のレジストリに CoD の設定（`COD Major`・`COD Type`）はない（Windows の既定のまま） |
 
 ## 9. 改訂履歴
 
 | 版数 | 日付 | 内容 |
 |---|---|---|
 | 0.1 | 2026-12-06 | 初版 |
+| 0.2 | 2026-12-06 | S-1・S-2 の結果を記録 |
