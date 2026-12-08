@@ -5,7 +5,7 @@ T-9：ゲーム機からのペアリングは鍵の交換まで成功するが�
 T-11：ペアリングの後、機能の一覧（SDP）を問い合わせ直させ、A2DP ソースを有効にする。
 音を送れる機器として現れたら、すぐに音の受け取りを有効にする。
 
-使い方：uv run python scripts/diag_pair.py <秒数> <出力のファイル>
+使い方：uv run python scripts/diag_pair.py <秒数> <出力のファイル> [<.reg の保存先>]
 出力は1行ずつ書くので、途中でも読める。
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from winrt.system import unbox_boolean
-from winrt.windows.devices.bluetooth import BluetoothCacheMode, BluetoothDevice
+from winrt.windows.devices.bluetooth import BluetoothDevice
 from winrt.windows.devices.enumeration import (
     DeviceInformation,
     DeviceInformationKind,
@@ -29,6 +29,7 @@ from winrt.windows.media.audio import AudioPlaybackConnection
 
 sys.path.insert(0, str(Path(__file__).parent))
 import diag_enable_service as svc
+import diag_sdp_lookup as sdp
 
 BT_AQS = 'System.Devices.Aep.ProtocolId:="{E0CBF06C-CD8B-4647-BB8A-263B43F0F974}"'
 KEYS = ["System.Devices.Aep.IsPaired", "System.Devices.Aep.IsConnected"]
@@ -77,16 +78,28 @@ async def pair(device_id: str) -> None:
 
 
 async def refresh_services(device_id: str, name: str) -> None:
-    """機能の一覧を問い合わせ直させ、A2DP ソースを有効にする（T-11）。"""
+    """機能の一覧を問い合わせ直させ、A2DP ソースを有効にする（T-11・T-12）。"""
     device = await BluetoothDevice.from_id_async(device_id)
     log(f"SDP の記録（前）：{len(device.sdp_records)} 件")
-    result = await device.get_rfcomm_services_with_cache_mode_async(BluetoothCacheMode.UNCACHED)
-    log(f"機能の問い合わせ：{result.error.name} RFCOMM {len(result.services)} 件")
-    log(f"SDP の記録（後）：{len(device.sdp_records)} 件")
     info = svc.find_device(name)
     if info is None:
         log("Win32 で機器が見つからない")
         return
+    # T-12：種類を限らない問い合わせ。待つ間に止まらないよう、別のスレッドで行う
+    loop = asyncio.get_running_loop()
+    blobs: list[bytes] = []
+    found = await loop.run_in_executor(None, sdp.lookup, info.Address, sdp.L2CAP_PROTOCOL, blobs)
+    log(f"Winsock の問い合わせ：{len(found)} 件 {found}")
+    if blobs and len(sys.argv) > 3:
+        # T-13：受け取った記録を、レジストリに取り込める形で保存する（アドレスは画面に出さない）
+        Path(sys.argv[3]).write_text(
+            sdp.reg_text(info.Address, blobs), encoding="utf-16", newline=""
+        )
+        Path(sys.argv[3] + ".hex").write_text(
+            "\n".join(b.hex(" ") for b in blobs) + "\n", encoding="utf-8"
+        )
+        log(f"記録を保存：{len(blobs)} 件")
+    log(f"SDP の記録（後）：{len(device.sdp_records)} 件")
     guid = svc.bt_uuid(svc.AUDIO_SOURCE)
     error = svc.bthprops.BluetoothSetServiceState(
         None, ctypes.byref(info), ctypes.byref(guid), svc.BLUETOOTH_SERVICE_ENABLE
