@@ -27,5 +27,5 @@ uv run --with winrt-runtime==4.2.1 `
 
 ## 注意
 
-- 出力（記録・.reg・.hex）には機器の Bluetooth のアドレスが入ります。リポジトリに入れないでください
+- 出力（記録・.reg・.hex）と `diag_watch.py` の画面の表示には、機器の Bluetooth のアドレスが入ります。リポジトリ・Issue・PR に貼らないでください（.reg・.hex は `.gitignore` 済み）
 - 方式1の試作の画面は、タグ `archive/method1-prototype` に残しています
