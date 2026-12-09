@@ -1,7 +1,7 @@
 """試作（S-5 の2・3）：受けた SBC を、その場で PCM に戻して流す。
 
 Bumble の見本のアプリ（speaker）の出力先を、ファイルの代わりに「すぐ鳴らす」出力に差し替える。
-使い方：python live_speaker.py <出力機器の番号> <接続先のアドレスのファイル>
+使い方：python s5_live_speaker.py <出力機器の番号> <接続先のアドレスのファイル>
 """
 
 from __future__ import annotations
