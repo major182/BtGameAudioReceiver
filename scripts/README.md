@@ -34,9 +34,20 @@ uv run --with winrt-runtime==4.2.1 `
 
 `s5_open_controller.py` は、WinUSB に切り替えた内蔵の Bluetooth の部品を Bumble で開き、初期化と部品の版の読み取りまでを行います（[04 調査・試作の計画](../docs/04_investigation-plan.md) の 6章の1）。
 
-先に Realtek のファームウェアを取得しておきます（Bumble 0.0.236 の `bumble-rtk-fw-download` は読み込みの不具合で動かないため、次のように呼びます）。
+部品の初期化には Realtek のファームウェアが要ります。Linux で公開されている最新の版は新しい形式（v2）で、Bumble 0.0.236 では読めません。PC にある Windows の Realtek のドライバーに同梱のファイル（古い形式）を、Bumble が探す名前で作業用のフォルダーに写して使います（[02 技術選定書](../docs/02_tech-stack.md) 6章の結果）。
 
 ```powershell
-uv run --no-project --python 3.14 --with bumble==0.0.236 python -c "import bumble,os,sys; sys.path.append(os.path.dirname(bumble.__file__)); sys.argv=['x']; from bumble.tools.rtk_fw_download import main; main()"
+# ドライバーの控えを取る（管理者の PowerShell。保存先のフォルダーは先に作る）
+$dir = Join-Path ([Environment]::GetFolderPath('Desktop')) 'rtk_bt_backup'
+New-Item -ItemType Directory -Force $dir
+pnputil /export-driver <Realtek の Bluetooth のドライバーの oemNN.inf> $dir
+
+# ファームウェアを作業用のフォルダーへ写し、そこを読ませる
+$fw = Join-Path $env:TEMP 'rtkfw'
+New-Item -ItemType Directory -Force $fw
+Copy-Item (Get-ChildItem -Recurse $dir -Filter 'rtl8822c_mp_chip_new.dat')[0].FullName "$fw\rtl8822cu_fw.bin"
+$env:BUMBLE_RTK_FIRMWARE_DIR = $fw
 uv run --no-project --python 3.14 --with bumble==0.0.236 python scripts/s5_open_controller.py
 ```
+
+`oemNN.inf` は `pnputil /enum-devices /class Bluetooth /connected /drivers` の「Driver Name」で分かります。
