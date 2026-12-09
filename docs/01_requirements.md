@@ -192,6 +192,8 @@ Nintendo Switch は任天堂の商標である。本ツールは任天堂とは�
 | AVRCP | Bluetooth で再生・停止・音量などを操作する決まり |
 | SBC | A2DP で必ず使える音の圧縮の方式 |
 | PCM | 圧縮していない音のデータ |
+| CoD | Bluetooth の機器が自分の種類を知らせる値（Class of Device） |
+| `AudioPlaybackConnection` | Windows 10 2004 以降にある、PC が Bluetooth の音を受け取るための機能。標準方式で使った |
 | 直接方式 | 内蔵の Bluetooth を Windows から借り、ツールが直接動かす方式 |
 | WinUSB | Windows 標準の汎用の USB のドライバー。これに切り替えると、アプリから Bluetooth の部品を直接動かせる |
 | リンクキー | ペアリングでできる、2台の間の暗号の鍵 |
