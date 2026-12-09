@@ -29,3 +29,14 @@ uv run --with winrt-runtime==4.2.1 `
 
 - 出力（記録・.reg・.hex）と `diag_watch.py` の画面の表示には、機器の Bluetooth のアドレスが入ります。リポジトリ・Issue・PR に貼らないでください（.reg・.hex は `.gitignore` 済み）
 - 方式1の試作の画面は、タグ `archive/method1-prototype` に残しています
+
+## S-5 の試作
+
+`s5_open_controller.py` は、WinUSB に切り替えた内蔵の Bluetooth の部品を Bumble で開き、初期化と部品の版の読み取りまでを行います（[04 調査・試作の計画](../docs/04_investigation-plan.md) の 6章の1）。
+
+先に Realtek のファームウェアを取得しておきます（Bumble 0.0.236 の `bumble-rtk-fw-download` は読み込みの不具合で動かないため、次のように呼びます）。
+
+```powershell
+uv run --no-project --python 3.14 --with bumble==0.0.236 python -c "import bumble,os,sys; sys.path.append(os.path.dirname(bumble.__file__)); sys.argv=['x']; from bumble.tools.rtk_fw_download import main; main()"
+uv run --no-project --python 3.14 --with bumble==0.0.236 python scripts/s5_open_controller.py
+```
