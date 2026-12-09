@@ -27,3 +27,19 @@ Thumbs.db
 *.cfa
 
 # 言語・ツールの生成物は、技術を決めたらここに足す
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# 調査の出力（機器のアドレスが入る）
+*.reg
+*.hex
