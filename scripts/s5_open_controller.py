@@ -26,7 +26,9 @@ async def run(spec: str) -> int:
         transport = await open_transport(spec)
     except Exception as error:  # 開けない理由（ドライバー・libusb）をそのまま見せる
         print(f"[失敗] 部品を開けません：{type(error).__name__}: {error}")
-        print("  ドライバーが WinUSB になっているかを、デバイス マネージャーで確かめてください")
+        print(
+            "  ドライバーが WinUSB になっているかを、デバイス マネージャーで確かめてください"
+        )
         return 1
     opened = time.perf_counter()
     print(f"[成功] 部品を開きました（{opened - started:.2f} 秒）")
@@ -45,7 +47,9 @@ async def run(spec: str) -> int:
         version = host.local_version
         if version is not None:
             print(f"  HCI の版：{version.hci_version}")
-            print(f"  LMP の版：{version.lmp_version}・副番号 0x{version.lmp_subversion:04X}")
+            print(
+                f"  LMP の版：{version.lmp_version}・副番号 0x{version.lmp_subversion:04X}"
+            )
             print(f"  製造元の番号：0x{version.company_identifier:04X}")
     return 0
 

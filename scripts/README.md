@@ -51,3 +51,21 @@ uv run --no-project --python 3.14 --with bumble==0.0.236 python scripts/s5_open_
 ```
 
 `oemNN.inf` は `pnputil /enum-devices /class Bluetooth /connected /drivers` の「Driver Name」で分かります。
+
+### スマホの音を受けて鳴らす（S-5 の2）
+
+| ファイル | 内容 |
+|---|---|
+| `s5_inquiry.py` | 周りの機器を探す。引数の名前の機器のアドレスを `phone_addr.txt` に書く（画面には出さない。`.gitignore` 済み） |
+| `s5_live_speaker.py` | Bumble の見本のアプリ（speaker）で `phone_addr.txt` の相手へつなぎ、受けた SBC をその場で戻して流す。ため込み量・遅れ・届く間隔を1秒ごとに出す |
+| `s5_scan_probe.py` | 見つけられる状態にした後、探索まわりの設定を部品から読み返し、そのまま待つ |
+
+```powershell
+# 上の「S-5 の試作」と同じく BUMBLE_RTK_FIRMWARE_DIR を設定してから
+$with = '--with','bumble==0.0.236','--with','av==19.0.2','--with','sounddevice==0.5.6','--with','numpy'
+uv run --no-project --python 3.14 @with python scripts/s5_inquiry.py <スマホの名前>
+uv run --no-project --python 3.14 @with python scripts/s5_live_speaker.py <出力機器の番号> phone_addr.txt
+```
+
+- 出力機器の番号は `python -c "import sounddevice; print(sounddevice.query_devices())"` で分かります
+- 起動して1回目の接続は時間切れになることが多いです。もう一度起動するとつながります

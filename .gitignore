@@ -43,3 +43,5 @@ build/
 # 調査の出力（機器のアドレスが入る）
 *.reg
 *.hex
+
+phone_addr.txt
