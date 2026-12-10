@@ -112,6 +112,10 @@ class StateMachine:
         self.failed_from = self.state
         self.failure = failure
         self.state = State.FAILED
+        # 切り替え中の「閉じる」の予約は失敗で取り消す。残すと「もう一度」で切り替えに
+        # 成功したとき、何も押していないのに戻し中へ進んでしまう。失敗の画面で閉じる操作は
+        # _handle_failed の CLOSE が受ける
+        self.close_requested = False
 
     def _handle_switching(self, event: Event) -> bool:
         if event is Event.CLOSE:

@@ -74,6 +74,17 @@ def test_close_while_switching_waits_then_reverts() -> None:
     assert m.close_requested is False
 
 
+def test_close_request_is_cleared_by_failure() -> None:
+    """切り替え中に閉じた後に失敗し、「もう一度」で成功したら、起動中へ進む（戻し中へ進まない）。"""
+    m = machine_at(S.SWITCHING)
+    m.handle(E.CLOSE)
+    m.fail(Failure.NO_PERMISSION)
+    assert m.close_requested is False
+    assert m.handle(E.RETRY) is True
+    assert m.handle(E.SWITCH_OK) is True
+    assert state_of(m) is S.STARTING
+
+
 def test_ignored_event_while_switching() -> None:
     m = machine_at(S.SWITCHING)
     assert m.handle(E.STOP) is False
