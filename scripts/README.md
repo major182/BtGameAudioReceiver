@@ -65,6 +65,9 @@ uv run --no-project --python 3.14 --with bumble==0.0.236 python scripts/s5_open_
 $with = '--with','bumble==0.0.236','--with','av==19.0.2','--with','sounddevice==0.5.6','--with','numpy'
 uv run --no-project --python 3.14 @with python scripts/s5_inquiry.py <スマホの名前>
 uv run --no-project --python 3.14 @with python scripts/s5_live_speaker.py <出力機器の番号> phone_addr.txt
+# Switch 2 から選んでつなぐとき（待ち受け・音の高さを変えて詰める処理なし）
+$env:TRIM = 'off'
+uv run --no-project --python 3.14 @with python scripts/s5_live_speaker.py <出力機器の番号>
 ```
 
 - 出力機器の番号は `python -c "import sounddevice; print(sounddevice.query_devices())"` で分かります

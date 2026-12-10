@@ -1,12 +1,15 @@
 """試作（S-5 の2・3）：受けた SBC を、その場で PCM に戻して流す。
 
 Bumble の見本のアプリ（speaker）の出力先を、ファイルの代わりに「すぐ鳴らす」出力に差し替える。
-使い方：python s5_live_speaker.py <出力機器の番号> <接続先のアドレスのファイル>
+使い方：python s5_live_speaker.py <出力機器の番号> [<接続先のアドレスのファイル>]
+相手のファイルを省くと、見つけられる状態で待つ（Switch 2 から選ぶとき）。
+環境変数 TRIM=off で「余りを詰める」処理を止める（Switch 2 では止めるほうが音が正しい）
 """
 
 from __future__ import annotations
 
 import collections
+import os
 import sys
 import threading
 import time
@@ -18,12 +21,15 @@ import sounddevice as sd
 from bumble.apps.speaker import speaker as sp
 
 DEVICE = int(sys.argv[1])
-ADDRESS = Path(sys.argv[2]).read_text().strip()
+# 相手のアドレスのファイルを渡せば PC からつなぎにいく。渡さなければ見つけられる状態で待つ
+ADDRESS = Path(sys.argv[2]).read_text().strip() if len(sys.argv) > 2 else None
 
 # 鳴らし始める前にためる量（秒）。少ないほど遅れは小さく、多いほど途切れにくい
 PREBUFFER = 0.05
 # 1秒の中で一番少なかったときのため込み量から、この安全分を引いた分を「余り」として詰める
 SAFETY = 0.015
+# 環境変数 TRIM=off で詰める処理を止める。詰める間は音の高さが 2% 上がり、音楽では不協和音に聞こえる
+TRIM = os.environ.get("TRIM", "on") != "off"
 DROP_EVERY = 50  # 詰める間は、このサンプル数ごとに1つ抜く（音の高さは 2% 上がる）
 
 
@@ -134,7 +140,7 @@ class LiveOutput(sp.Output):
                 low = self.min_queued if self.min_queued is not None else 0
                 self.min_queued = None
                 surplus = low - int(SAFETY * self.rate)
-                if surplus > 0 and self.to_drop == 0:
+                if TRIM and surplus > 0 and self.to_drop == 0:
                     self.to_drop = surplus
             buffered = self.queued / self.rate * 1000
             device = self.stream.latency * 1000
@@ -155,14 +161,6 @@ class LiveOutput(sp.Output):
 
 # 見本のアプリはファイル名を渡すと FileOutput を作るので、それを差し替える
 sp.FileOutput = LiveOutput
-sys.argv = [
-    "speaker",
-    "--codec",
-    "sbc",
-    "--connect",
-    ADDRESS,
-    "--output",
-    "live",
-    "usb:0BDA:B00C",
-]
+connect = ["--connect", ADDRESS] if ADDRESS else []
+sys.argv = ["speaker", "--codec", "sbc", *connect, "--output", "live", "usb:0BDA:B00C"]
 sp.main()
