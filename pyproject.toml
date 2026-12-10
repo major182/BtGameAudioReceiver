@@ -1,0 +1,42 @@
+[project]
+name = "bt-game-audio-receiver"
+version = "0.1.0"
+description = "Switch 2 のゲーム音を Bluetooth で受け、PC から流すツール"
+readme = "README.md"
+requires-python = "==3.14.7"
+dependencies = []
+
+[dependency-groups]
+# 開発の道具（バージョンは 02 技術選定書に合わせて固定する）
+dev = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.21,<0.13"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+# scripts/ は試作（S-5 など）の使い捨てのスクリプトで、本体ではないため検査しない
+extend-exclude = ["scripts"]
+
+[tool.ruff.lint]
+# E/W：書き方の基本、F：未使用など、I：import の並び、B：よくある不具合、UP：新しい書き方、SIM：簡単にできる書き方
+select = ["E", "W", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=bt_game_audio_receiver --cov-branch --cov-report=term-missing --cov-fail-under=80"
