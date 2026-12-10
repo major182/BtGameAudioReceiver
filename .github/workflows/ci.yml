@@ -1,0 +1,25 @@
+# 型・lint・整形・テスト（カバレッジのしきい値つき）を、push と PR のたびに確かめる。
+# 中身は tools/check.ps1 と同じ。本体は Windows 専用なので Windows で動かす。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.21"
+      - name: 依存を入れる
+        run: uv sync --locked
+      - name: まとめてチェック
+        shell: pwsh
+        run: ./tools/check.ps1
