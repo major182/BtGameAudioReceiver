@@ -1,0 +1,50 @@
+"""失敗の種類と、画面に出す文言（06 の 2.3・BR-05・F-ST-02）。
+
+「何が起きたか」と「次にやること」を必ず組で持たせる。
+組にしておくと、文言を足したときに「次にやること」の書き忘れをテストで見つけられる。
+"""
+
+from dataclasses import dataclass
+from enum import Enum, auto
+
+
+class Failure(Enum):
+    """失敗の種類。"""
+
+    NO_PERMISSION = auto()  # 管理者の許可が得られない
+    NO_DEVICE = auto()  # 内蔵の Bluetooth が見つからない
+    NO_FIRMWARE = auto()  # ファームウェアが見つからない
+    REVERT_FAILED = auto()  # Windows に戻せない
+
+
+@dataclass(frozen=True)
+class FailureMessage:
+    """画面に出す文言の組。"""
+
+    what: str  # 何が起きたか
+    next_step: str  # 次にやること
+
+
+MESSAGES: dict[Failure, FailureMessage] = {
+    Failure.NO_PERMISSION: FailureMessage(
+        "ドライバーを切り替える許可が得られませんでした",
+        "「もう一度」を押し、確認の画面で「はい」を選んでください",
+    ),
+    Failure.NO_DEVICE: FailureMessage(
+        "内蔵の Bluetooth が見つかりません",
+        "対応していない PC の可能性があります。README の「動作を確かめた環境」をご覧ください",
+    ),
+    Failure.NO_FIRMWARE: FailureMessage(
+        "部品を動かすためのファイルが見つかりません",
+        "Windows の Bluetooth のドライバーが入っているか確かめてください",
+    ),
+    Failure.REVERT_FAILED: FailureMessage(
+        "Windows に戻せませんでした",
+        "「Windows に戻す」を押してください。だめなら README の手順で戻してください",
+    ),
+}
+
+
+def message_for(failure: Failure) -> FailureMessage:
+    """失敗の種類に対応する文言を返す。"""
+    return MESSAGES[failure]
