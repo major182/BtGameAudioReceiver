@@ -16,6 +16,7 @@
 | 言語 | Python 3.14.7 |
 | Bluetooth | Bumble 0.0.236（内蔵の Bluetooth を WinUSB で直接動かす） |
 | SBC → PCM | PyAV 19.0.2 |
+| 音のデータの計算 | numpy 2.5.5 |
 | 音の出力 | sounddevice 0.5.6 |
 | 画面 | PySide6 6.12.1 |
 | 道具 | uv 0.12.21・pytest 9.2.0・pytest-cov 7.1.0・ruff 0.17.6・mypy 2.4.1・PyInstaller 6.22.3 |
