@@ -72,3 +72,17 @@ uv run --no-project --python 3.14 @with python scripts/s5_live_speaker.py <出�
 
 - 出力機器の番号は `python -c "import sounddevice; print(sounddevice.query_devices())"` で分かります
 - 起動して1回目の接続は時間切れになることが多いです。もう一度起動するとつながります
+
+## Q-07：ドライバーの切り替えの短縮
+
+`q07_switch_driver.py` は、Windows に最初から入っている Microsoft の署名つきの WinUSB（`winusb.inf`）を、SetupAPI（デバイス マネージャーと同じ仕組み）で内蔵の Bluetooth の部品に割り当て、また元に戻します。Zadig と違い、自前の証明書を PC に入れません（[04 調査・試作の計画](../docs/04_investigation-plan.md) 8章の結果）。
+
+```powershell
+# 候補の確認（権限不要。ドライバーは変えない）
+python3.14 -X utf8 scripts/q07_switch_driver.py list
+# 切り替え・戻し（管理者の確認が出る）
+Start-Process (Get-Command python3.14).Source -ArgumentList '-X','utf8','scripts/q07_switch_driver.py','winusb' -Verb RunAs -Wait
+Start-Process (Get-Command python3.14).Source -ArgumentList '-X','utf8','scripts/q07_switch_driver.py','revert' -Verb RunAs -Wait
+```
+
+かかった時間は、同じフォルダーの `result.txt`（`.gitignore` 済み）に追記されます。
