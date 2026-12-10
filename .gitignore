@@ -45,3 +45,6 @@ build/
 *.hex
 
 phone_addr.txt
+
+# Q-07 の試験の記録
+scripts/result.txt
