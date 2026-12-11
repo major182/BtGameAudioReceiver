@@ -107,8 +107,14 @@ class AudioOutput:
     def start(self) -> None:
         if self._stream is not None:
             return
-        self._stream = self._factory(self.device, self.rate, self.buffer.channels, self._callback)
-        self._stream.start()
+        stream = self._factory(self.device, self.rate, self.buffer.channels, self._callback)
+        try:
+            stream.start()
+        except BaseException:
+            # 開始に失敗したら閉じる。開いたまま残すと、次の start() が何もしなくなる
+            stream.close()
+            raise
+        self._stream = stream
 
     def stop(self) -> None:
         if self._stream is None:

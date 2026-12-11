@@ -128,3 +128,28 @@ def test_change_device_failure_leaves_closed_with_new_device() -> None:
         out.change_device(9)
     assert out.device == 9
     assert out.device_latency == 0.0  # 閉じたまま
+
+
+class FailingStartStream(FakeStream):
+    def start(self) -> None:
+        self.events.append("start")
+        raise OSError("機器が使用中")
+
+
+def test_start_failure_closes_and_allows_retry() -> None:
+    streams: list[FakeStream] = []
+
+    def factory(
+        device: int | None, rate: int, channels: int, callback: Callable[..., None]
+    ) -> FakeStream:
+        s = (FailingStartStream if not streams else FakeStream)(device, callback)
+        streams.append(s)
+        return s
+
+    out = AudioOutput(JitterBuffer(2, 0), 48000, factory=factory)
+    with pytest.raises(OSError):
+        out.start()
+    assert streams[0].events == ["start", "close"]
+    assert out.device_latency == 0.0
+    out.start()  # もう一度開ける
+    assert len(streams) == 2
