@@ -49,6 +49,8 @@ _TRANSITIONS: dict[tuple[State, Event], State] = {
     (State.WAITING, Event.PEER_CONNECTED): State.CONNECTING,
     (State.CONNECTING, Event.STREAM_OPENED): State.PLAYING,
     (State.PLAYING, Event.PEER_DISCONNECTED): State.WAITING,
+    # つないでいる途中で切れることがある（実機で、つなぎ直されるのを確かめた）
+    (State.CONNECTING, Event.PEER_DISCONNECTED): State.WAITING,
     (State.STARTING, Event.CLOSE): State.REVERTING,
     (State.REVERTING, Event.REVERT_OK): State.STOPPED,
 }

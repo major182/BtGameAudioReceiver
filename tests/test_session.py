@@ -1,0 +1,452 @@
+"""開始から停止までの流れ（06 の 2.2・3.1）の単体テスト。下の部品はすべて偽物に差し替える。"""
+
+import asyncio
+from collections.abc import Callable, Coroutine
+
+import pytest
+
+from bt_game_audio_receiver.app.pipeline import AudioPipeline
+from bt_game_audio_receiver.app.session import Session, SessionThread, Snapshot
+from bt_game_audio_receiver.core.failures import Failure
+from bt_game_audio_receiver.core.state import Event, State
+from bt_game_audio_receiver.platform.bluetooth.firmware import FirmwareNotFoundError
+from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
+from bt_game_audio_receiver.platform.driver.client import DriverError
+
+from .test_pipeline import FakeDecoder, FakeOutput
+
+
+class FakeSwitcher:
+    def __init__(self) -> None:
+        self.started = False
+        self.calls: list[str] = []
+        self.errors: dict[str, Failure] = {}  # 命令 → 起こす失敗（1回だけ）
+
+    def _do(self, name: str) -> None:
+        self.calls.append(name)
+        failure = self.errors.pop(name, None)
+        if failure is not None:
+            raise DriverError(failure)
+
+    def start(self) -> None:
+        self._do("start")
+        self.started = True
+
+    def switch(self) -> float:
+        self._do("switch")
+        return 0.5
+
+    def revert(self) -> float:
+        self._do("revert")
+        return 3.0
+
+    def close(self) -> None:
+        self.calls.append("close")
+        self.started = False
+
+
+class FakeRecord:
+    def __init__(self, exists: bool = False) -> None:
+        self.present = exists
+
+    def mark(self) -> None:
+        self.present = True
+
+    def clear(self) -> None:
+        self.present = False
+
+    def exists(self) -> bool:
+        return self.present
+
+
+class FakeReceiver:
+    def __init__(self, events: ReceiverEvents, error: Exception | None = None) -> None:
+        self.events = events
+        self.error = error
+        self._stopped = asyncio.Event()
+
+    async def run(self) -> None:
+        await asyncio.sleep(0)
+        if self.error is not None:
+            raise self.error
+        self.events.on_ready()
+        await self._stopped.wait()
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+
+class Env:
+    """Session と偽物の部品の組。"""
+
+    def __init__(self, record_exists: bool = False) -> None:
+        self.switcher = FakeSwitcher()
+        self.record = FakeRecord(record_exists)
+        self.firmware_error: Exception | None = None
+        self.receiver_error: Exception | None = None
+        self.receivers: list[FakeReceiver] = []
+        self.snapshots: list[Snapshot] = []
+        self.outputs: list[FakeOutput] = []
+
+        def output_factory(buf: object, rate: int, device: int | None) -> FakeOutput:
+            o = FakeOutput(buf, rate, device)  # type: ignore[arg-type]
+            self.outputs.append(o)
+            return o
+
+        self.session = Session(
+            switcher=self.switcher,
+            record=self.record,
+            prepare_firmware=self._firmware,
+            receiver_factory=self._receiver,
+            pipeline=AudioPipeline(FakeDecoder, output_factory),
+            listener=self.snapshots.append,
+        )
+
+    def _firmware(self) -> None:
+        if self.firmware_error is not None:
+            raise self.firmware_error
+
+    def _receiver(self, events: ReceiverEvents) -> FakeReceiver:
+        r = FakeReceiver(events, self.receiver_error)
+        self.receivers.append(r)
+        return r
+
+    @property
+    def state(self) -> State:
+        return self.session.machine.state
+
+    @property
+    def states(self) -> list[State]:
+        return [s.state for s in self.snapshots]
+
+
+async def settle() -> None:
+    """受け取りの部品のタスクを1回まわす。"""
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+def run(coro_fn: Callable[[], Coroutine[object, object, None]]) -> None:
+    asyncio.run(coro_fn())
+
+
+def test_full_flow_start_play_disconnect_stop() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        assert env.state is State.WAITING
+        assert env.record.present  # 切り替えたままの記録
+        s.on_media(b"ab")  # 再生中でない音は流さない
+        assert env.outputs == []
+        s.on_connected("Nintendo Switch 2")
+        s.on_stream_opened()
+        s.on_media(b"abcd")
+        assert env.outputs[0].events == ["start"]
+        assert env.snapshots[-1].peer_name == "Nintendo Switch 2"
+        s.on_disconnected()  # ゲーム機が切れたら待機中へ（F-CN-05）
+        assert env.state is State.WAITING
+        assert env.outputs[0].events == ["start", "stop"]
+        await s.stop()
+
+    run(flow)
+    assert env.states == [
+        State.SWITCHING,
+        State.STARTING,
+        State.WAITING,
+        State.CONNECTING,
+        State.PLAYING,
+        State.WAITING,
+        State.REVERTING,
+        State.STOPPED,
+    ]
+    assert env.switcher.calls == ["start", "switch", "revert"]
+    assert not env.record.present
+    assert env.receivers[0]._stopped.is_set()
+
+
+def test_start_twice_is_ignored() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await env.session.start()
+        await env.session.stop()
+
+    run(flow)
+    assert env.switcher.calls.count("switch") == 1
+
+
+@pytest.mark.parametrize(
+    ("command", "failure"),
+    [
+        ("start", Failure.NO_PERMISSION),  # 管理者の確認で「いいえ」
+        ("switch", Failure.SWITCH_FAILED),
+    ],
+)
+def test_switch_failures_then_retry(command: str, failure: Failure) -> None:
+    env = Env()
+    env.switcher.errors[command] = failure
+
+    async def flow() -> None:
+        await env.session.start()
+        assert env.state is State.FAILED
+        assert env.session.machine.failure is failure
+        await env.session.retry()  # やり直し先は切り替え中
+        await settle()
+        # mypy は直前の assert で状態を FAILED に決め打ちするため、Session から読み直して比べる
+        assert env.session.machine.state is State.WAITING
+        await env.session.stop()
+
+    run(flow)
+
+
+def test_firmware_missing_then_retry_reopens() -> None:
+    env = Env()
+    env.firmware_error = FirmwareNotFoundError()
+
+    async def flow() -> None:
+        await env.session.start()
+        assert env.session.machine.failure is Failure.NO_FIRMWARE
+        env.firmware_error = None
+        await env.session.retry()  # 起動中からやり直す（切り替え直さない）
+        await settle()
+        assert env.state is State.WAITING
+        await env.session.stop()
+
+    run(flow)
+    assert env.switcher.calls.count("switch") == 1
+
+
+def test_receiver_failure_then_revert_request() -> None:
+    env = Env()
+    env.receiver_error = OSError("部品を開けない")
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        assert env.session.machine.failure is Failure.NO_DEVICE
+        await env.session.revert_request()  # 「Windows に戻す」
+
+    run(flow)
+    assert env.state is State.STOPPED
+    assert env.switcher.calls[-1] == "revert"
+    assert not env.record.present
+
+
+def test_receiver_failure_while_playing_resets_audio() -> None:
+    """再生中に部品が抜けたら、出力を閉じて失敗にする。"""
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.session.on_connected("x")
+        env.session.on_stream_opened()
+        env.session.on_media(b"ab")
+        env.receivers[0].error = OSError("抜けた")
+        await env.session._run_receiver(env.receivers[0])  # 部品が抜けて run() が失敗した
+        assert env.session.machine.failure is Failure.NO_DEVICE
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.outputs[0].events == ["start", "stop"]
+    assert env.state is State.STOPPED
+
+
+def test_revert_failure_then_retry() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.switcher.errors["revert"] = Failure.REVERT_FAILED
+        await env.session.stop()
+        assert env.session.machine.failure is Failure.REVERT_FAILED
+        assert env.record.present  # 戻せていないので記録は残す
+        await env.session.retry()  # 戻し中からやり直す
+
+    run(flow)
+    assert env.state is State.STOPPED
+    assert not env.record.present
+
+
+def test_close_while_running_reverts_and_closes_switcher() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        await env.session.close()
+
+    run(flow)
+    assert env.state is State.STOPPED
+    assert env.switcher.calls[-2:] == ["revert", "close"]
+
+
+def test_close_during_switch_reverts_after_switch() -> None:
+    """切り替え中に窓を閉じたら、切り替えが終わってから戻す（BR-02）。"""
+    env = Env()
+
+    async def flow() -> None:
+        s = env.session
+        original = env.switcher.switch
+
+        def switch_and_close() -> float:
+            result = original()
+            # 切り替えの途中で、画面のスレッドから「閉じる」が届いたことにする
+            s.machine.handle(Event.CLOSE)
+            return result
+
+        env.switcher.switch = switch_and_close  # type: ignore[method-assign]
+        await s.start()
+
+    run(flow)
+    assert env.state is State.STOPPED
+    assert env.receivers == []  # 待ち受けは始めない
+    assert env.switcher.calls == ["start", "switch", "revert", "close"]
+
+
+def test_close_when_stopped_only_closes_switcher() -> None:
+    env = Env()
+    run(env.session.close)
+    assert env.switcher.calls == ["close"]
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_recover_reverts_only_when_record_exists(exists: bool) -> None:
+    env = Env(record_exists=exists)
+    run(env.session.recover)
+    assert env.switcher.calls == (["start", "revert"] if exists else [])
+    assert not env.record.present
+
+
+@pytest.mark.parametrize(
+    ("command", "failure", "expected"),
+    [
+        ("start", Failure.NO_PERMISSION, Failure.NO_PERMISSION),
+        ("revert", Failure.REVERT_FAILED, Failure.REVERT_FAILED),
+        ("revert", Failure.SWITCH_FAILED, Failure.REVERT_FAILED),
+    ],
+)
+def test_recover_failure(command: str, failure: Failure, expected: Failure) -> None:
+    env = Env(record_exists=True)
+    env.switcher.errors[command] = failure
+    run(env.session.recover)
+    assert env.session.machine.failure is expected
+    assert env.record.present
+    assert env.session.machine.driver_switched  # 「Windows に戻す」を押せる
+
+
+def test_meaningless_commands_are_ignored() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.stop()
+        await env.session.retry()
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.switcher.calls == []
+    assert env.snapshots == []
+
+
+def test_session_thread_runs_coroutines() -> None:
+    thread = SessionThread()
+    try:
+        result: list[str] = []
+
+        async def job() -> None:
+            result.append("done")
+
+        thread.submit(job()).result(5)
+        assert result == ["done"]
+    finally:
+        thread.shutdown()
+
+
+def test_output_failure_on_first_media_becomes_failure() -> None:
+    """最初の音で出力機器を開けなければ、受信の流れへ例外を返さず失敗にする。"""
+    env = Env()
+
+    def broken(buf: object, rate: int, device: int | None) -> FakeOutput:
+        raise OSError("出力機器が使えない")
+
+    env.session.pipeline = AudioPipeline(FakeDecoder, broken)
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.session.on_connected("x")
+        env.session.on_stream_opened()
+        env.session.on_media(b"ab")  # 例外が出ない
+        assert env.session.machine.failure is Failure.NO_OUTPUT
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.state is State.STOPPED
+
+
+def test_unexpected_error_while_switching_becomes_failure() -> None:
+    env = Env()
+
+    def broken_mark() -> None:
+        raise PermissionError("記録を書けない")
+
+    env.record.mark = broken_mark  # type: ignore[method-assign]
+    run(env.session.start)
+    assert env.session.machine.failure is Failure.SWITCH_FAILED
+
+
+@pytest.mark.parametrize(
+    ("where", "failure"),
+    [("firmware", Failure.NO_FIRMWARE), ("receiver", Failure.NO_DEVICE)],
+)
+def test_unexpected_error_while_starting_becomes_failure(where: str, failure: Failure) -> None:
+    env = Env()
+    if where == "firmware":
+        env.firmware_error = PermissionError("書けない")
+    else:
+
+        def broken(events: ReceiverEvents) -> FakeReceiver:
+            raise ValueError("設定を作れない")
+
+        env.session._receiver_factory = broken
+
+    async def flow() -> None:
+        await env.session.start()
+        assert env.session.machine.failure is failure
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.state is State.STOPPED
+
+
+def test_record_clear_failure_while_reverting_becomes_failure() -> None:
+    """戻した後に記録を消せなくても、戻し中のまま固まらない。"""
+    env = Env()
+
+    def broken_clear() -> None:
+        raise PermissionError("消せない")
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.record.clear = broken_clear  # type: ignore[method-assign]
+        await env.session.stop()
+
+    run(flow)
+    assert env.session.machine.failure is Failure.REVERT_FAILED
+
+
+def test_recover_unexpected_error_becomes_failure() -> None:
+    env = Env(record_exists=True)
+
+    def broken_clear() -> None:
+        raise PermissionError("消せない")
+
+    env.record.clear = broken_clear  # type: ignore[method-assign]
+    run(env.session.recover)
+    assert env.session.machine.failure is Failure.REVERT_FAILED
