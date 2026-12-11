@@ -10,6 +10,7 @@ Bumble の見本のアプリ（speaker）が中で使う部品（A2DP・AVDTP）
 import asyncio
 import logging
 import os
+from collections.abc import Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -40,6 +41,8 @@ class ReceiverEvents(Protocol):
     def on_ready(self) -> None: ...
 
     def on_connected(self, peer_name: str) -> None: ...
+
+    def on_peer_name(self, peer_name: str) -> None: ...
 
     def on_stream_opened(self) -> None: ...
 
@@ -137,22 +140,41 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
 
     def _on_connection(self, connection: Connection) -> None:
         connection.on("disconnection", self._on_disconnection)
+        # 調べるときのために残す（アドレスは記録の設定で伏せる。C-06）
+        logger.info("ゲーム機がつないできました：%s", connection.peer_address)
         self.events.on_connected(connection.peer_name or "")
+        # つながった直後は名前がまだ届いていないので、問い合わせて後から知らせる（F-ST-04）
+        self._spawn(self._ask_name(connection))
 
-    def _on_disconnection(self, _reason: int) -> None:
-        self.events.on_disconnected()
-        # 切れたら、また見つけられる状態に戻る（F-CN-05）
-        task = asyncio.ensure_future(self._advertise())
+    async def _ask_name(self, connection: Connection) -> None:
+        try:
+            assert self._device is not None
+            name = await asyncio.wait_for(self._device.request_remote_name(connection), timeout=5)
+        except Exception as e:  # noqa: BLE001  名前は表示のためだけ。取れなくても続ける
+            logger.info("相手の名前を取れませんでした：%r", e)
+            return
+        if name:
+            self.events.on_peer_name(str(name))
+
+    def _spawn(self, coro: Coroutine[object, object, None]) -> None:
+        task = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._task_done)
+
+    def _on_disconnection(self, reason: int) -> None:
+        logger.info("ゲーム機が切れました（理由のコード 0x%02X）", reason)
+        self.events.on_disconnected()
+        # 切れたら、また見つけられる状態に戻る（F-CN-05）
+        self._spawn(self._advertise())
 
     def _task_done(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error("見つけられる状態に戻せませんでした：%r", task.exception())
+            logger.error("裏の処理に失敗しました：%r", task.exception())
 
     def _on_avdtp_connection(self, protocol: object) -> None:
         sink = protocol.add_sink(sbc_capabilities())  # type: ignore[attr-defined]
+        logger.info("音の通り道（AVDTP）がつながりました")
         sink.on("start", self.events.on_stream_opened)
         sink.on("rtp_packet", self._on_rtp_packet)
 

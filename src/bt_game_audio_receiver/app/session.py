@@ -57,6 +57,9 @@ class Snapshot:
     state: State
     failure: Failure | None
     peer_name: str
+    driver_switched: bool = (
+        False  # 失敗のとき、ドライバーが切り替わったままか（「Windows に戻す」を出すか）
+    )
 
 
 ReceiverFactory = Callable[[ReceiverEvents], Receiver]
@@ -125,6 +128,15 @@ class Session:
         if self.machine.state is not State.SWITCHING:
             self._switcher.close()
 
+    async def change_output(self, device: int | None) -> None:
+        """出し先を替える（F-AU-03）。接続とため込みはそのまま。音の流れと同じスレッドで行う。"""
+        try:
+            self.pipeline.change_device(device)
+        except Exception:  # noqa: BLE001  新しい出し先を開けない
+            self.pipeline.reset()
+            if self.machine.state is State.PLAYING:
+                self._fail(Failure.NO_OUTPUT)
+
     async def recover(self) -> None:
         """起動したとき：「切り替えたまま」の記録があれば、先に戻す（BR-02・NF-RL-01）。"""
         if not self._record.exists():
@@ -146,6 +158,12 @@ class Session:
     def on_connected(self, peer_name: str) -> None:
         self.peer_name = peer_name
         self._event(Event.PEER_CONNECTED)
+
+    def on_peer_name(self, peer_name: str) -> None:
+        """名前が後から届いた（F-ST-04）。状態は変えず、画面の表示だけ更新する。"""
+        if self.machine.state in (State.CONNECTING, State.PLAYING):
+            self.peer_name = peer_name
+            self._notify()
 
     def on_stream_opened(self) -> None:
         self._event(Event.STREAM_OPENED)
@@ -178,7 +196,8 @@ class Session:
         self._notify()
 
     def _notify(self) -> None:
-        self._listener(Snapshot(self.machine.state, self.machine.failure, self.peer_name))
+        m = self.machine
+        self._listener(Snapshot(m.state, m.failure, self.peer_name, m.driver_switched))
 
     async def _ensure_switcher(self) -> None:
         if not self._switcher.started:

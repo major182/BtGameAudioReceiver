@@ -42,6 +42,11 @@ def logs_dir(root: Path) -> Path:
     return root / "logs"
 
 
+def settings_file(root: Path) -> Path:
+    """設定（同意・出し先）の保存先。"""
+    return root / "settings.json"
+
+
 def switch_record_file(root: Path) -> Path:
     """「切り替えたまま」の記録の置き場所。"""
     return root / "switched.txt"
