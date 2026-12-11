@@ -86,3 +86,11 @@ Start-Process (Get-Command python3.14).Source -ArgumentList '-X','utf8','scripts
 ```
 
 かかった時間は、同じフォルダーの `result.txt`（`.gitignore` 済み）に追記されます。
+
+## IT-06-01：本体の部品だけで音を受ける
+
+`it_receive.py` は、本体の部品（切り替え係・ファームウェアの用意・受け取り・SBC を戻す部品・ため込み・出力）だけを組み合わせて、ゲーム機の音を受けて鳴らします（[03 テスト仕様書](../docs/03_test-spec.md) の IT-06-01）。管理者の確認が1回出ます。決めた秒がたつと、Windows のドライバーに戻します。
+
+```powershell
+uv run python -X utf8 scripts/it_receive.py 180 <出力機器の番号>
+```
