@@ -4,7 +4,7 @@
 → 受けた音を戻して既定の出力機器で鳴らす → 決めた秒がたったら Windows のドライバーに戻す。
 
 使い方：uv run python -X utf8 scripts/it_receive.py [待つ秒（既定 180）] [出力機器の番号]
-出力機器の番号を省くと DirectSound の既定の機器。番号は list_output_devices() で分かる。
+出力機器の番号を省くと WASAPI の既定の機器。番号は list_output_devices() で分かる。
 ゲーム機の一覧には「BtGameAudioReceiver-dev」と出る（開発版の名前）。
 """
 

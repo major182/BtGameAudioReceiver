@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from bt_game_audio_receiver.core.audio import JitterBuffer
-from bt_game_audio_receiver.platform.audio.output import AudioOutput
+from bt_game_audio_receiver.platform.audio.output import AudioOutput, DeviceInfo, pick_device
 
 
 class FakeStream:
@@ -153,3 +153,39 @@ def test_start_failure_closes_and_allows_retry() -> None:
     assert out.device_latency == 0.0
     out.start()  # もう一度開ける
     assert len(streams) == 2
+
+
+# --- pick_device（WASAPI を優先し、受け付けなければ同じ名前の DirectSound） ---
+
+DEVICES = [
+    DeviceInfo(13, "G435", "Windows DirectSound"),
+    DeviceInfo(15, "G435", "Windows WASAPI"),
+    DeviceInfo(12, "400-SP088", "Windows DirectSound"),
+    DeviceInfo(14, "400-SP088", "Windows WASAPI"),
+]
+
+
+def supports_only(allowed: set[tuple[int, int]]) -> Callable[[int, int], bool]:
+    return lambda index, rate: (index, rate) in allowed
+
+
+def test_pick_wasapi_when_supported() -> None:
+    assert pick_device(DEVICES, 15, 48000, supports_only({(15, 48000), (13, 48000)})) == 15
+
+
+def test_pick_same_name_directsound_when_rate_rejected() -> None:
+    """44.1 kHz を WASAPI が受け付けないとき、同じ名前の DirectSound に替える。
+
+    別の機器（400-SP088）にはしない。
+    """
+    assert pick_device(DEVICES, 15, 44100, supports_only({(13, 44100), (12, 44100)})) == 13
+
+
+def test_pick_fails_when_nothing_supports() -> None:
+    with pytest.raises(OSError):
+        pick_device(DEVICES, 15, 44100, supports_only({(12, 44100)}))
+
+
+def test_pick_unknown_device_fails() -> None:
+    with pytest.raises(OSError):
+        pick_device(DEVICES, 99, 48000, supports_only(set()))
