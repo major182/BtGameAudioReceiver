@@ -42,6 +42,11 @@ def logs_dir(root: Path) -> Path:
     return root / "logs"
 
 
+def switch_record_file(root: Path) -> Path:
+    """「切り替えたまま」の記録の置き場所。"""
+    return root / "switched.txt"
+
+
 def firmware_dir(root: Path) -> Path:
     """ファームウェアの写しの置き場所。"""
     return root / "firmware"
