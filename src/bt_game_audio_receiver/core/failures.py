@@ -14,6 +14,7 @@ class Failure(Enum):
     NO_PERMISSION = auto()  # 管理者の許可が得られない
     NO_DEVICE = auto()  # 内蔵の Bluetooth が見つからない
     NO_FIRMWARE = auto()  # ファームウェアが見つからない
+    SWITCH_FAILED = auto()  # ドライバーを切り替えられない
     REVERT_FAILED = auto()  # Windows に戻せない
 
 
@@ -37,6 +38,10 @@ MESSAGES: dict[Failure, FailureMessage] = {
     Failure.NO_FIRMWARE: FailureMessage(
         "部品を動かすためのファイルが見つかりません",
         "Windows の Bluetooth のドライバーが入っているか確かめてください",
+    ),
+    Failure.SWITCH_FAILED: FailureMessage(
+        "ドライバーを切り替えられませんでした",
+        "「もう一度」を押してください。だめなら PC を再起動してから試してください",
     ),
     Failure.REVERT_FAILED: FailureMessage(
         "Windows に戻せませんでした",

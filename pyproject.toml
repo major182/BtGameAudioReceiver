@@ -42,3 +42,13 @@ files = ["src", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov=bt_game_audio_receiver --cov-branch --cov-report=term-missing --cov-fail-under=80"
+filterwarnings = [
+    # 待ち受けの途中で閉じた名前付きパイプを、Python の標準の部品（multiprocessing）が後片付けするときに
+    # 出る BufferError。標準の部品の中の話で、動きに影響しないため無視する（test_driver_client.py）
+    "ignore:Exception ignored while finalizing file <_io.BytesIO:pytest.PytestUnraisableExceptionWarning",
+]
+
+[tool.coverage.run]
+# Windows の関数を直接呼ぶ薄い層は、部品と管理者の権限が要るので単体テストでは動かせない。
+# 差し替えてテストし、実機での確認（03 の IT）で確かめる
+omit = ["*/platform/driver/setupapi.py"]
