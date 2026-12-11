@@ -114,7 +114,9 @@ class DriverSwitcher:
             raise DriverError(failure) from e
         if status == "ok":
             return float(value)
-        raise DriverError(Failure[str(value)])
+        # 係の返事が Failure の名前でない（知らない命令への返事など）ときも、DriverError にそろえる
+        fallback = Failure.REVERT_FAILED if command == "revert" else Failure.SWITCH_FAILED
+        raise DriverError(Failure.__members__.get(str(value), fallback))
 
 
 class _Acceptor:

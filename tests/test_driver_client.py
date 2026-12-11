@@ -153,3 +153,27 @@ def test_helper_command(dev: bool, first_arg: str) -> None:
     assert exe == sys.executable
     assert args[0] == first_arg
     assert args[-2:] == [r"\\.\pipe\x", "ab"]
+
+
+class OddReplyConn:
+    """Failure の名前でない返事をする係の偽物。"""
+
+    def send(self, obj: object) -> None:
+        pass
+
+    def recv(self) -> object:
+        return ("error", "知らない命令：x")
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("command", "failure"), [("switch", Failure.SWITCH_FAILED), ("revert", Failure.REVERT_FAILED)]
+)
+def test_unknown_error_name_becomes_driver_error(command: str, failure: Failure) -> None:
+    sw = DriverSwitcher()
+    sw._conn = OddReplyConn()
+    with pytest.raises(DriverError) as e:
+        getattr(sw, command)()
+    assert e.value.failure is failure
