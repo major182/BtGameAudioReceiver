@@ -8,6 +8,7 @@ Bumble の見本のアプリ（speaker）が中で使う部品（A2DP・AVDTP）
 """
 
 import asyncio
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ TRANSPORT = "usb:0BDA:B00C"
 # 機器の種類（Class of Device）：音の機器・ヘッドホン。ゲーム機の一覧に音の出し先として出るため
 CLASS_OF_DEVICE = 0x240414
 _RTK_FIRMWARE_ENV = "BUMBLE_RTK_FIRMWARE_DIR"
+logger = logging.getLogger(__name__)
 
 
 class ReceiverEvents(Protocol):
@@ -78,7 +80,7 @@ def sbc_capabilities() -> MediaCodecCapabilities:
     )
 
 
-class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、実機で確かめる
+class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、実機で確かめる（IT-06-01）
     """部品を開き、ゲーム機から見つけられる状態で待ち、音を受ける。"""
 
     def __init__(self, config: ReceiverConfig, events: ReceiverEvents) -> None:
@@ -86,6 +88,8 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
         self.events = events
         self._device: Device | None = None
         self._stop = asyncio.Event()
+        # 走らせたタスクを持っておく。asyncio は弱い参照しか持たず、途中で回収されることがあるため
+        self._tasks: set[asyncio.Task[None]] = set()
 
     async def run(self) -> None:
         """部品を開いて待ち受ける。stop() が呼ばれるか、部品が切れるまで戻らない。"""
@@ -138,7 +142,14 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
     def _on_disconnection(self, _reason: int) -> None:
         self.events.on_disconnected()
         # 切れたら、また見つけられる状態に戻る（F-CN-05）
-        asyncio.ensure_future(self._advertise())
+        task = asyncio.ensure_future(self._advertise())
+        self._tasks.add(task)
+        task.add_done_callback(self._task_done)
+
+    def _task_done(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("見つけられる状態に戻せませんでした：%r", task.exception())
 
     def _on_avdtp_connection(self, protocol: object) -> None:
         sink = protocol.add_sink(sbc_capabilities())  # type: ignore[attr-defined]

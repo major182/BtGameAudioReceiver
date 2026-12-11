@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 import numpy as np
+import pytest
 
 from bt_game_audio_receiver.core.audio import JitterBuffer
 from bt_game_audio_receiver.platform.audio.output import AudioOutput
@@ -82,3 +83,48 @@ def test_change_device_when_stopped_does_not_open() -> None:
     out.change_device(5)
     assert out.device == 5
     assert f.streams == []
+
+
+class FailingStopStream(FakeStream):
+    def stop(self) -> None:
+        self.events.append("stop")
+        raise OSError("機器が抜かれた")
+
+
+def test_stop_failure_still_closes_and_allows_restart() -> None:
+    """stop() が失敗しても閉じ、次の start() で開き直せる。"""
+    streams: list[FakeStream] = []
+
+    def factory(
+        device: int | None, rate: int, channels: int, callback: Callable[..., None]
+    ) -> FakeStream:
+        s = (FailingStopStream if not streams else FakeStream)(device, callback)
+        streams.append(s)
+        return s
+
+    out = AudioOutput(JitterBuffer(2, 0), 48000, factory=factory)
+    out.start()
+    with pytest.raises(OSError):
+        out.stop()
+    assert streams[0].events == ["start", "stop", "close"]
+    out.start()
+    assert len(streams) == 2
+
+
+def test_change_device_failure_leaves_closed_with_new_device() -> None:
+    calls: list[int | None] = []
+
+    def factory(
+        device: int | None, rate: int, channels: int, callback: Callable[..., None]
+    ) -> FakeStream:
+        calls.append(device)
+        if device == 9:
+            raise OSError("開けない")
+        return FakeStream(device, callback)
+
+    out = AudioOutput(JitterBuffer(2, 0), 48000, device=1, factory=factory)
+    out.start()
+    with pytest.raises(OSError):
+        out.change_device(9)
+    assert out.device == 9
+    assert out.device_latency == 0.0  # 閉じたまま

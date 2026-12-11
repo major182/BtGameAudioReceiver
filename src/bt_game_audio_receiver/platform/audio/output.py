@@ -113,12 +113,20 @@ class AudioOutput:
     def stop(self) -> None:
         if self._stream is None:
             return
-        self._stream.stop()
-        self._stream.close()
-        self._stream = None
+        stream, self._stream = self._stream, None
+        # 機器を抜いたときなどに stop() が失敗しても、閉じて「開いていない」状態にそろえる。
+        # そうしないと次の start() が「開いている」と判断して何もしなくなる
+        try:
+            stream.stop()
+        finally:
+            stream.close()
 
     def change_device(self, device: int | None) -> None:
-        """出し先を替える（F-AU-03）。出力だけを開き直し、ため込みと接続はそのまま。"""
+        """出し先を替える（F-AU-03）。出力だけを開き直し、ため込みと接続はそのまま。
+
+        開き直しに失敗したときは、出力は閉じたまま、出し先は新しい値になる（例外は呼び出し元へ）。
+        次の start() は新しい出し先で開く。
+        """
         running = self._stream is not None
         self.stop()
         self.device = device

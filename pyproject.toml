@@ -61,6 +61,4 @@ filterwarnings = [
 # 差し替えてテストし、実機での確認（03 の IT）で確かめる
 omit = [
     "*/platform/driver/setupapi.py",
-    # Bumble で部品とゲーム機を相手にする部分。部品と相手が要るので、実機で確かめる（03 の IT）
-    "*/platform/bluetooth/receiver.py",
 ]
