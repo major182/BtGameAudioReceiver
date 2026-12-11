@@ -86,3 +86,12 @@ def test_change_device() -> None:
     assert outs[0].device == 3
     p.change_device(4)
     assert outs[0].events[-1] == "device:4"
+
+
+def test_sample_rate_only_while_playing() -> None:
+    p, _ = make()
+    assert p.sample_rate is None
+    p.on_media(b"ab")
+    assert p.sample_rate == 48000
+    p.reset()
+    assert p.sample_rate is None

@@ -450,3 +450,64 @@ def test_recover_unexpected_error_becomes_failure() -> None:
     env.record.clear = broken_clear  # type: ignore[method-assign]
     run(env.session.recover)
     assert env.session.machine.failure is Failure.REVERT_FAILED
+
+
+def test_peer_name_arrives_later() -> None:
+    """名前は後から届く。接続中・再生中だけ表示を更新し、状態は変えない。"""
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.session.on_peer_name("早すぎる")  # 待機中は無視
+        assert env.session.peer_name == ""
+        env.session.on_connected("")
+        env.session.on_peer_name("Nintendo Switch 2")
+        await env.session.stop()
+
+    run(flow)
+    named = [s for s in env.snapshots if s.peer_name == "Nintendo Switch 2"]
+    assert named[0].state is State.CONNECTING
+
+
+def test_change_output_and_failure() -> None:
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.change_output(5)  # 鳴っていないときは覚えるだけ
+        assert env.session.pipeline.device == 5
+        await env.session.start()
+        await settle()
+        env.session.on_connected("x")
+        env.session.on_stream_opened()
+        env.session.on_media(b"ab")
+        await env.session.change_output(6)
+        assert env.outputs[0].device == 6
+
+        def broken(device: int | None) -> None:
+            raise OSError("開けない")
+
+        env.outputs[0].change_device = broken  # type: ignore[method-assign]
+        await env.session.change_output(7)
+        assert env.session.machine.failure is Failure.NO_OUTPUT
+        await env.session.revert_request()
+
+    run(flow)
+
+
+def test_change_output_failure_when_not_playing_is_quiet() -> None:
+    env = Env()
+
+    def broken(device: int | None) -> None:
+        raise OSError("開けない")
+
+    env.session.pipeline.change_device = broken  # type: ignore[method-assign]
+    run(lambda: env.session.change_output(1))
+    assert env.snapshots == []
+
+
+def test_snapshot_tells_driver_switched() -> None:
+    env = Env()
+    env.switcher.errors["switch"] = Failure.SWITCH_FAILED
+    run(env.session.start)
+    assert env.snapshots[-1].driver_switched is False  # 切り替える前の失敗

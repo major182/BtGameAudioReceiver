@@ -32,7 +32,16 @@
 
 ## 利用方法
 
-- 開発中のため、まだ利用できません。今は試作の段階です（[調査・試作の計画](docs/04_investigation-plan.md)）
+- 開発中です。配布用の実行ファイルはまだありません
+- 開発環境（[uv](https://docs.astral.sh/uv/) 0.12.21）から次のように起動できます
+
+```powershell
+uv sync
+uv run python -m bt_game_audio_receiver
+```
+
+- 「開始」を押すと管理者の確認が出ます。そのあと Switch 2 の Bluetooth の設定から `BtGameAudioReceiver-dev` を登録してください
+- 使い終わったら「停止」か窓の × で、Bluetooth が Windows に戻ります
 
 ## ご注意
 

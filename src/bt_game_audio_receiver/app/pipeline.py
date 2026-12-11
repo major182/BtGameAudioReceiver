@@ -74,6 +74,11 @@ class AudioPipeline:
             self.output.change_device(device)
 
     @property
+    def sample_rate(self) -> int | None:
+        """いま鳴らしている音の速さ（Hz）。鳴っていなければ None。"""
+        return self._decoder.sample_rate if self.buffer is not None else None
+
+    @property
     def latency_ms(self) -> float | None:
         """いまの遅れの目安（ため込み＋出力機器、ミリ秒）。鳴っていなければ None。"""
         if self.buffer is None or self.output is None:
