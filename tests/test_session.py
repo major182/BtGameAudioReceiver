@@ -422,3 +422,31 @@ def test_unexpected_error_while_starting_becomes_failure(where: str, failure: Fa
 
     run(flow)
     assert env.state is State.STOPPED
+
+
+def test_record_clear_failure_while_reverting_becomes_failure() -> None:
+    """戻した後に記録を消せなくても、戻し中のまま固まらない。"""
+    env = Env()
+
+    def broken_clear() -> None:
+        raise PermissionError("消せない")
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.record.clear = broken_clear  # type: ignore[method-assign]
+        await env.session.stop()
+
+    run(flow)
+    assert env.session.machine.failure is Failure.REVERT_FAILED
+
+
+def test_recover_unexpected_error_becomes_failure() -> None:
+    env = Env(record_exists=True)
+
+    def broken_clear() -> None:
+        raise PermissionError("消せない")
+
+    env.record.clear = broken_clear  # type: ignore[method-assign]
+    run(env.session.recover)
+    assert env.session.machine.failure is Failure.REVERT_FAILED

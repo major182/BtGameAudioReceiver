@@ -19,7 +19,6 @@ from typing import Protocol
 from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.core.failures import Failure
 from bt_game_audio_receiver.core.state import Event, State, StateMachine
-from bt_game_audio_receiver.platform.bluetooth.firmware import FirmwareNotFoundError
 from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
 from bt_game_audio_receiver.platform.driver.client import DriverError
 
@@ -133,10 +132,11 @@ class Session:
         try:
             await self._ensure_switcher()
             await asyncio.to_thread(self._switcher.revert)
+            self._record.clear()
         except DriverError as e:
             self._fail(e.failure if e.failure is Failure.NO_PERMISSION else Failure.REVERT_FAILED)
-            return
-        self._record.clear()
+        except Exception:  # noqa: BLE001  記録を消せないなど想定外。状態を固まらせない
+            self._fail(Failure.REVERT_FAILED)
 
     # --- 受け取りの部品からの知らせ（ReceiverEvents） ---
 
@@ -207,10 +207,7 @@ class Session:
     async def _open_receiver(self) -> None:
         try:
             await asyncio.to_thread(self._prepare_firmware)
-        except FirmwareNotFoundError:
-            self._fail(Failure.NO_FIRMWARE)
-            return
-        except Exception:  # noqa: BLE001  写せない（作業用のフォルダーに書けない）など
+        except Exception:  # noqa: BLE001  見つからない（FirmwareNotFoundError）・写せないなど
             self._fail(Failure.NO_FIRMWARE)
             return
         try:
@@ -242,10 +239,10 @@ class Session:
     async def _revert(self) -> None:
         try:
             await asyncio.to_thread(self._switcher.revert)
-        except DriverError:
+            self._record.clear()
+        except Exception:  # noqa: BLE001  DriverError も、記録を消せないなど想定外も、戻せないとして扱う
             self._fail(Failure.REVERT_FAILED)
             return
-        self._record.clear()
         self._event(Event.REVERT_OK)
 
 
