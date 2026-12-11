@@ -151,8 +151,14 @@ class Session:
         self._event(Event.STREAM_OPENED)
 
     def on_media(self, payload: bytes) -> None:
-        if self.machine.state is State.PLAYING:
+        if self.machine.state is not State.PLAYING:
+            return
+        try:
             self.pipeline.on_media(payload)
+        except Exception:  # noqa: BLE001  出力機器が使えない・音が壊れているなど
+            # Bumble の受信の流れへ例外を返さず、画面に失敗を出す
+            self.pipeline.reset()
+            self._fail(Failure.NO_OUTPUT)
 
     def on_disconnected(self) -> None:
         self.pipeline.reset()
@@ -188,6 +194,9 @@ class Session:
         except DriverError as e:
             self._fail(e.failure)
             return
+        except Exception:  # noqa: BLE001  記録を書けないなど想定外。状態を固まらせない
+            self._fail(Failure.SWITCH_FAILED)
+            return
         self._event(Event.SWITCH_OK)
         if self.machine.state is State.REVERTING:  # 切り替え中に窓が閉じられた
             await self._revert()
@@ -201,7 +210,14 @@ class Session:
         except FirmwareNotFoundError:
             self._fail(Failure.NO_FIRMWARE)
             return
-        receiver = self._receiver_factory(self)
+        except Exception:  # noqa: BLE001  写せない（作業用のフォルダーに書けない）など
+            self._fail(Failure.NO_FIRMWARE)
+            return
+        try:
+            receiver = self._receiver_factory(self)
+        except Exception:  # noqa: BLE001  部品の設定を作れないなど想定外。状態を固まらせない
+            self._fail(Failure.NO_DEVICE)
+            return
         self._receiver = receiver
         self._receiver_task = asyncio.create_task(self._run_receiver(receiver))
 

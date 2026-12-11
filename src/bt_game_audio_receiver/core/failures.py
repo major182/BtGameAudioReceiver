@@ -15,6 +15,7 @@ class Failure(Enum):
     NO_DEVICE = auto()  # 内蔵の Bluetooth が見つからない
     NO_FIRMWARE = auto()  # ファームウェアが見つからない
     SWITCH_FAILED = auto()  # ドライバーを切り替えられない
+    NO_OUTPUT = auto()  # 音の出し先を開けない
     REVERT_FAILED = auto()  # Windows に戻せない
 
 
@@ -42,6 +43,10 @@ MESSAGES: dict[Failure, FailureMessage] = {
     Failure.SWITCH_FAILED: FailureMessage(
         "ドライバーを切り替えられませんでした",
         "「もう一度」を押してください。だめなら PC を再起動してから試してください",
+    ),
+    Failure.NO_OUTPUT: FailureMessage(
+        "音の出し先を開けませんでした",
+        "出し先を選び直すか、ヘッドホンなどのつながりを確かめてから「もう一度」を押してください",
     ),
     Failure.REVERT_FAILED: FailureMessage(
         "Windows に戻せませんでした",

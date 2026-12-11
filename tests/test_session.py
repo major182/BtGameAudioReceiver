@@ -365,3 +365,60 @@ def test_session_thread_runs_coroutines() -> None:
         assert result == ["done"]
     finally:
         thread.shutdown()
+
+
+def test_output_failure_on_first_media_becomes_failure() -> None:
+    """最初の音で出力機器を開けなければ、受信の流れへ例外を返さず失敗にする。"""
+    env = Env()
+
+    def broken(buf: object, rate: int, device: int | None) -> FakeOutput:
+        raise OSError("出力機器が使えない")
+
+    env.session.pipeline = AudioPipeline(FakeDecoder, broken)
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        env.session.on_connected("x")
+        env.session.on_stream_opened()
+        env.session.on_media(b"ab")  # 例外が出ない
+        assert env.session.machine.failure is Failure.NO_OUTPUT
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.state is State.STOPPED
+
+
+def test_unexpected_error_while_switching_becomes_failure() -> None:
+    env = Env()
+
+    def broken_mark() -> None:
+        raise PermissionError("記録を書けない")
+
+    env.record.mark = broken_mark  # type: ignore[method-assign]
+    run(env.session.start)
+    assert env.session.machine.failure is Failure.SWITCH_FAILED
+
+
+@pytest.mark.parametrize(
+    ("where", "failure"),
+    [("firmware", Failure.NO_FIRMWARE), ("receiver", Failure.NO_DEVICE)],
+)
+def test_unexpected_error_while_starting_becomes_failure(where: str, failure: Failure) -> None:
+    env = Env()
+    if where == "firmware":
+        env.firmware_error = PermissionError("書けない")
+    else:
+
+        def broken(events: ReceiverEvents) -> FakeReceiver:
+            raise ValueError("設定を作れない")
+
+        env.session._receiver_factory = broken
+
+    async def flow() -> None:
+        await env.session.start()
+        assert env.session.machine.failure is failure
+        await env.session.revert_request()
+
+    run(flow)
+    assert env.state is State.STOPPED
