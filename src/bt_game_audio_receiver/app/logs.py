@@ -13,13 +13,15 @@ from bt_game_audio_receiver.core.masking import mask_addresses
 FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
-class MaskingFilter(logging.Filter):
-    """書く前に、文中の機器のアドレスを伏せる。"""
+class MaskingFormatter(logging.Formatter):
+    """整形した結果の全体から、機器のアドレスを伏せる。
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = mask_addresses(record.getMessage())
-        record.args = None
-        return True
+    本文だけでなく、例外の追跡（exc_info）にもアドレスが出ることがあるため、
+    最後にできあがった文字列にかける。
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        return mask_addresses(super().format(record))
 
 
 def setup_logging(log_dir: Path, extra: list[logging.Handler] | None = None) -> logging.Logger:
@@ -34,8 +36,7 @@ def setup_logging(log_dir: Path, extra: list[logging.Handler] | None = None) -> 
         *(extra or []),
     ]
     for h in handlers:
-        h.setFormatter(logging.Formatter(FORMAT))
-        h.addFilter(MaskingFilter())
+        h.setFormatter(MaskingFormatter(FORMAT))
         root.addHandler(h)
     # Bumble の細かな記録（DEBUG・INFO）には鍵や通信の中身が出るので、警告以上だけにする
     logging.getLogger("bumble").setLevel(logging.WARNING)

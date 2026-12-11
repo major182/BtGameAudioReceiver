@@ -45,6 +45,23 @@ def test_file_and_extra_handlers_mask_addresses(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("clean_root")
+def test_exception_trace_is_masked(tmp_path: Path) -> None:
+    """例外の追跡に出るアドレスも伏せる（C-06）。"""
+    extra = ListHandler()
+    setup_logging(tmp_path / "logs", [extra])
+    try:
+        raise RuntimeError("AA:BB:CC:DD:EE:FF に届かない")
+    except RuntimeError:
+        logging.getLogger("bt_game_audio_receiver.test").exception("失敗")
+    for h in logging.getLogger().handlers:
+        h.flush()
+    text = (tmp_path / "logs" / "app.log").read_text(encoding="utf-8")
+    assert "RuntimeError" in text
+    assert "AA:BB" not in text
+    assert "AA:BB" not in extra.lines[-1]
+
+
+@pytest.mark.usefixtures("clean_root")
 def test_bumble_details_are_not_logged(tmp_path: Path) -> None:
     """Bumble の細かな記録（鍵が出ることがある）は残さない（F-ST-06）。"""
     setup_logging(tmp_path / "logs")
