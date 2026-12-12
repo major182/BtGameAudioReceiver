@@ -1,7 +1,9 @@
 """切り替え係：管理者の権限で動き、本体の命令でドライバーを切り替える・戻す（06 の 3.1）。
 
 本体は普通の権限で動き、この係とだけ名前付きパイプでやり取りする（権限を持つ部分を小さくする）。
-命令は3つだけ：switch（切り替える）・revert（戻す）・quit（終わる）。
+命令は4つだけ：switch（切り替える）・revert（戻す）・quit（終わる）・
+("key", アドレス)（イヤホンの鍵を読む。3.5）。
+鍵は返事で返すだけで、係も記録に出さない（NF-SC-02・03）。
 本体とのつながりが切れたら（本体が落ちたなど）、切り替えたままなら戻してから終わる（NF-RL-01）。
 """
 
@@ -12,6 +14,7 @@ from multiprocessing.connection import Client
 from typing import Protocol
 
 from bt_game_audio_receiver.core.failures import Failure
+from bt_game_audio_receiver.platform.driver.windows_bt import EarphoneKeyNotFound
 
 
 class DeviceNotFound(Exception):
@@ -25,6 +28,8 @@ class Conn(Protocol):
 
     def recv(self) -> object: ...
 
+    def poll(self, timeout: float) -> bool: ...
+
     def close(self) -> None: ...
 
 
@@ -35,9 +40,11 @@ class DriverBackend(Protocol):
 
     def revert(self) -> None: ...
 
+    def read_link_key(self, address: str) -> bytes: ...
 
-# 返事の形：("ok", かかった秒) または ("error", Failure の名前)
-Reply = tuple[str, float | str]
+
+# 返事の形：("ok", かかった秒 または 鍵のバイト列) または ("error", Failure の名前)
+Reply = tuple[str, float | str | bytes]
 
 
 def _timed(action: Callable[[], None]) -> float:
@@ -53,12 +60,20 @@ class Helper:
         self.backend = backend
         self.switched = False
 
-    def handle(self, command: str) -> Reply:
+    def handle(self, command: object) -> Reply:
         if command == "switch":
             return self._switch()
         if command == "revert":
             return self._revert()
+        if isinstance(command, tuple) and len(command) == 2 and command[0] == "key":
+            return self._read_key(str(command[1]))
         return ("error", f"知らない命令：{command}")
+
+    def _read_key(self, address: str) -> Reply:
+        try:
+            return ("ok", self.backend.read_link_key(address))
+        except EarphoneKeyNotFound, OSError:
+            return ("error", Failure.EARPHONE_NO_KEY.name)
 
     def _switch(self) -> Reply:
         try:
@@ -105,7 +120,7 @@ def serve(conn: Conn, helper: Helper) -> None:
                 return  # 本体が落ちた・閉じた
             if command == "quit":
                 return
-            conn.send(helper.handle(str(command)))
+            conn.send(helper.handle(command))
     finally:
         helper.finish()
         conn.close()
@@ -119,10 +134,17 @@ def main(argv: list[str]) -> int:
         DeviceNotFoundError,
         SetupApiDriver,
     )
+    from bt_game_audio_receiver.platform.driver.windows_bt import (  # noqa: PLC0415
+        WinRegistry,
+        enable_backup_privilege,
+        read_link_key,
+    )
 
     real = SetupApiDriver()
 
     class _Backend:
+        privileged = False
+
         def switch_to_winusb(self) -> None:
             try:
                 real.switch_to_winusb()
@@ -131,6 +153,13 @@ def main(argv: list[str]) -> int:
 
         def revert(self) -> None:
             real.revert()
+
+        def read_link_key(self, address: str) -> bytes:
+            # 鍵の置き場は SYSTEM だけが読める。最初に読むときに、バックアップの権限を有効にする
+            if not self.privileged:
+                enable_backup_privilege()
+                self.privileged = True
+            return read_link_key(WinRegistry(backup=True), address)
 
     conn = Client(address, authkey=bytes.fromhex(authkey_hex))
     serve(conn, Helper(_Backend()))

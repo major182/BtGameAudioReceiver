@@ -17,6 +17,7 @@ class Failure(Enum):
     SWITCH_FAILED = auto()  # ドライバーを切り替えられない
     NO_OUTPUT = auto()  # 音の出し先を開けない
     REVERT_FAILED = auto()  # Windows に戻せない
+    EARPHONE_NO_KEY = auto()  # イヤホンの鍵が Windows にない（3.5）
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,12 @@ MESSAGES: dict[Failure, FailureMessage] = {
     ),
     Failure.REVERT_FAILED: FailureMessage(
         "Windows に戻せませんでした",
-        "「Windows に戻す」を押してください。だめなら README の手順で戻してください",
+        "「Windows に戻す」を押してください。"
+        "だめなら PC を再起動してから、README の手順で戻してください",
+    ),
+    Failure.EARPHONE_NO_KEY: FailureMessage(
+        "イヤホンの鍵が Windows に見つかりませんでした",
+        "Windows の Bluetooth の設定でイヤホンをペアリングしてから、もう一度選んでください",
     ),
 }
 
