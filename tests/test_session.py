@@ -995,6 +995,63 @@ def test_retry_after_start_failure_keeps_waiting_for_relay() -> None:
     run(flow)
 
 
+@pytest.mark.parametrize("reconnect_fails", [False, True])
+def test_retry_after_start_failure_clears_old_notice(reconnect_fails: bool) -> None:
+    """前の回のお知らせが残ったまま、起動中の失敗から「もう一度」（#64 A-1）。
+
+    つながれば古いお知らせは消える。つながらなければ待つ印を外し、PC の出力で鳴らす
+    （外さないと音が出ないまま）。
+    """
+    env = bt_env()
+    env.firmware_error = FirmwareNotFoundError()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        s.notice = RelayNotice.LOST  # 前の回のお知らせ
+        env.firmware_error = None
+        orig = env._receiver
+
+        def make(events: ReceiverEvents) -> FakeReceiver:
+            r = orig(events)
+            if reconnect_fails:
+                r.connect_error = OSError("応えない")
+            return r
+
+        s._receiver_factory = make
+        await s.retry()
+        await settle()
+        assert not s.pipeline.holding
+        if reconnect_fails:
+            assert s.notice is RelayNotice.CONNECT_FAILED
+        else:
+            assert s.notice is None
+            assert s.pipeline.relay is env.relays[-1]
+        await s.stop()
+
+    run(flow)
+
+
+def test_relay_cleanup_task_is_kept_until_done() -> None:
+    """中継をやめた後片付けのタスクを、終わるまで手元に持つ（#64 A-2）。"""
+    env = bt_env()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        relay = env.relays[-1]
+        s._on_relay_error(OSError("送れない"))
+        assert len(s._cleanup_tasks) == 1  # 終わるまで持つ
+        await settle()
+        assert relay.closed
+        assert not s._cleanup_tasks  # 終わったら手放す
+        await s.stop()
+
+    run(flow)
+
+
 def test_key_or_connect_error_sets_notice_and_next_start_clears_it() -> None:
     """鍵がない・つながらない：理由を出す。次の開始では消える（#59）。"""
     env = bt_env()

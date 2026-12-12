@@ -17,7 +17,9 @@ class Failure(Enum):
     SWITCH_FAILED = auto()  # ドライバーを切り替えられない
     NO_OUTPUT = auto()  # 音の出し先を開けない
     REVERT_FAILED = auto()  # Windows に戻せない
-    EARPHONE_NO_KEY = auto()  # イヤホンの鍵が Windows にない（3.5）
+    # イヤホンの鍵が Windows にない（3.5）。係とのやり取りの印に使う。画面には失敗として出さず、
+    # 中継をやめたお知らせ（RelayNotice.NO_KEY）として出す（#59・#64 B-2）
+    EARPHONE_NO_KEY = auto()
     BT_IN_USE = auto()  # Windows が Bluetooth を使っていて切り替えられない（3.1・#53）
 
 
