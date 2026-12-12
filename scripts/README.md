@@ -94,3 +94,17 @@ Start-Process (Get-Command python3.14).Source -ArgumentList '-X','utf8','scripts
 ```powershell
 uv run python -X utf8 scripts/it_receive.py 180 <出力機器の番号>
 ```
+
+## S-6：イヤホンへの中継の試作
+
+どちらも管理者として動かします（Windows がイヤホンと結んだ鍵をレジストリから読むのと、ドライバーの切り替えのため）。イヤホンは先に Windows でペアリングしておきます。鍵はメモリーの中だけで使い、表示・保存しません（有無と長さだけを記録します）。終わったら、失敗しても Windows のドライバーに戻します。
+
+- `s6_source.py`：イヤホンへ試験の音（左 440 Hz・右 660 Hz）を送る（S-6a・Q-08）
+- `s6_relay.py`：Switch 2 から受けながら、イヤホン向けの SBC に変換し直して送る（S-6c・Q-09）
+
+```powershell
+$py = (Resolve-Path .venv\Scripts\python.exe).Path
+Start-Process -Verb RunAs -Wait -FilePath $py -WorkingDirectory (Get-Location) -ArgumentList '-X','utf8','scripts\s6_relay.py','"<イヤホンの名前の一部>"','"<記録のファイル>"','180'
+```
+
+- 記録のアドレスは伏せ字にしていますが、記録のファイルはリポジトリ・Issue・PR に貼らないでください
