@@ -212,16 +212,18 @@ class MainWindow(QWidget):
             except Exception:  # noqa: BLE001  読み直せなくても、今の一覧のまま使える
                 logger.warning("出し先の一覧を読み直せませんでした", exc_info=True)
                 return
-        self.reload_outputs(prefer=self._settings.load().output_device_name)
+        # 停止中は、消えた出し先を残さない（切断したイヤホンを選べてしまうため。実機）。
+        # 前回の出し先の名前は設定に残るので、また現れれば選び直す
+        self.reload_outputs(prefer=self._settings.load().output_device_name, keep_missing=False)
         self._session.pipeline.device = self.output.currentData()
         self._session.output_name = self.output.currentText()
 
-    def reload_outputs(self, prefer: str = "") -> None:
+    def reload_outputs(self, prefer: str = "", keep_missing: bool = True) -> None:
         """出し先の一覧を読み直す。選んでいた名前は残す（設定と中継の相手を変えないため）。
 
         prefer（前回選んだ出し先）が一覧にあれば、それを選ぶ。
-        いまは消えている出し先（オフにした Bluetooth のイヤホン）も、名前だけ残す。
-        番号は持たない（None：既定の出し先）。
+        keep_missing なら、いまは消えている出し先（中継の間にオフにした Bluetooth のイヤホン）も、
+        名前だけ残す。番号は持たない（None：既定の出し先）。残さないときは、一覧の先頭を選ぶ。
         """
         name = self.output.currentText()
         self.output.blockSignals(True)  # 読み直しを「選び直した」と扱わない
@@ -233,7 +235,7 @@ class MainWindow(QWidget):
             found = self.output.findText(name)
         if found >= 0:
             self.output.setCurrentIndex(found)
-        elif name:
+        elif name and keep_missing:
             self.output.addItem(name, None)
             self.output.setCurrentIndex(self.output.count() - 1)
         self.output.blockSignals(False)

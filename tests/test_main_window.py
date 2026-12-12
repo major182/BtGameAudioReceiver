@@ -304,3 +304,19 @@ def test_opening_list_or_activating_window_refreshes(
     w.changeEvent(QEvent(QEvent.Type.ActivationChange))
     assert events == ["refresh", "refresh"]
     w.deleteLater()
+
+
+def test_disconnected_output_is_removed_when_stopped(app: QApplication, tmp_path: Path) -> None:
+    """停止中に切断した出し先は一覧から消し、先頭を選ぶ。保存した名前は残し、また現れたら選ぶ（実機）。"""
+    w, session, _ = make_window(
+        tmp_path, [[*DEVICES, JVC], DEVICES, [*DEVICES, JVC]], saved=JVC.name
+    )
+    assert w.output.currentText() == JVC.name
+    w.refresh_outputs_when_stopped()  # 切断した
+    assert w.output.findText(JVC.name) < 0
+    assert w.output.currentText() == "G435"
+    assert session.pipeline.device == 15
+    assert w._settings.load().output_device_name == JVC.name
+    w.refresh_outputs_when_stopped()  # またつながった
+    assert w.output.currentText() == JVC.name
+    w.deleteLater()
