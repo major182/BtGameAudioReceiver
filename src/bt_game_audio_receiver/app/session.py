@@ -128,6 +128,7 @@ class Session:
         self._earphone_key: bytes | None = None
         self._earphone_task: asyncio.Task[None] | None = None
         self._relay: EarphoneRelay | None = None
+        self._planned_name = ""  # 中継の予定を立てたときの出し先の名前
         self._switcher = switcher
         self._record = record
         self._prepare_firmware = prepare_firmware
@@ -157,8 +158,10 @@ class Session:
         if not self._event(Event.RETRY):
             return
         if self.machine.state is State.SWITCHING:
-            # 失敗の間に出し先を選び直すことがあるので、切り替えの前に中継の予定を立て直す
-            self._plan_relay()
+            # 失敗の間に出し先を選び直したときだけ、中継の予定を立て直す。同じ出し先なら
+            # 立て直さない（Bluetooth がもうオフで、出し先が消えていて調べ直せないことがある）
+            if self.output_name != self._planned_name:
+                self._plan_relay()
             await self._switch_then_open()
         elif self.machine.state is State.STARTING:
             await self._close_receiver()
@@ -342,6 +345,7 @@ class Session:
         PC の出力が無音にならない）。
         """
         self._earphone = self._earphone_key = None
+        self._planned_name = self.output_name
         self.pipeline.release_hold(self.pipeline.device)
         if self._find_bt_output is None or self._relay_factory is None or not self.output_name:
             return

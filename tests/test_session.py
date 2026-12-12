@@ -914,3 +914,25 @@ def test_failed_start_does_not_leave_hold_or_key_for_next_start() -> None:
 
     run(flow)
     assert env.switcher.calls.count("key") == 2  # 別のイヤホンでは読み直す
+
+
+def test_retry_with_same_output_keeps_planned_relay() -> None:
+    """同じ出し先で「もう一度」：予定を立て直さず、読んだ鍵のまま中継する（#58 のレビュー）。
+
+    Bluetooth がもうオフで出し先が消えていても、中継の予定が消えない。
+    """
+    env = bt_env()
+    env.switcher.errors["switch"] = Failure.SWITCH_FAILED
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        env.bt_outputs.clear()  # 出し先は消えている
+        await s.retry()
+        await settle()
+        assert env.receivers[-1].calls == [f"connect {EARPHONE}"]
+        await s.stop()
+
+    run(flow)
+    assert env.switcher.calls.count("key") == 1
