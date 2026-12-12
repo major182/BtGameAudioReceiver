@@ -5,14 +5,35 @@
 音のエンジン（audiodg.exe）が部品を手放す。手放さないまま切り替えると、元のドライバーが
 外れきらず、WinUSB で部品を開けない（LIBUSB_ERROR_ACCESS）。
 
+**COM の部屋（アパートメント）**：WinRT を使うスレッドは、使う前に自分で COM を初期化する
+（Microsoft の決まり）。初期化しないと、ほかのスレッドが作ったマルチスレッドの部屋（MTA）に
+暗黙に乗るだけになる。そのスレッドが終わって MTA が消えると、PyWinRT が取っておいた窓口が
+壊れ、次に使ったときにプロセスが落ちる（access violation。#55：中継の後の停止で起きた）。
+
 Windows の関数を呼ぶ薄い層なので、単体テストでは Session に差し替えを渡し、実機で確かめる
 （カバレッジの対象から外す理由は pyproject.toml）。
 """
 
 import asyncio
+import contextlib
+import threading
 import time
 
+from winrt.runtime import ApartmentType, init_apartment
 from winrt.windows.devices.radios import Radio, RadioAccessStatus, RadioKind, RadioState
+
+# スレッドごとに、COM を初期化したかを覚える（初期化はスレッドが続く間、解かない）
+_apartment = threading.local()
+
+
+def ensure_apartment() -> None:
+    """呼んだスレッドで COM を初期化する（まだなら MTA に入る）。2回目からは何もしない。"""
+    if getattr(_apartment, "ready", False):
+        return
+    # すでに別の部屋（STA。画面のスレッドなど）で初期化済みなら断られる。その部屋が続く間は使える
+    with contextlib.suppress(OSError):
+        init_apartment(ApartmentType.MULTI_THREADED)
+    _apartment.ready = True
 
 
 class WinRadio:
@@ -20,6 +41,7 @@ class WinRadio:
 
     async def _find(self, wait: float) -> Radio | None:
         # Windows に戻した直後は、部品がまだ探し直しの途中で無線が見えないことがあるので待つ
+        ensure_apartment()
         deadline = time.monotonic() + wait
         while True:
             if await Radio.request_access_async() == RadioAccessStatus.ALLOWED:
