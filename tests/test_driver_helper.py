@@ -7,6 +7,9 @@ import pytest
 
 from bt_game_audio_receiver.core.failures import Failure
 from bt_game_audio_receiver.platform.driver.helper import DeviceNotFound, Helper, serve
+from bt_game_audio_receiver.platform.driver.windows_bt import EarphoneKeyNotFound
+
+KEY = bytes(range(16))  # テスト用の鍵（本物ではない）
 
 
 class FakeBackend:
@@ -26,6 +29,30 @@ class FakeBackend:
         self.calls.append("revert")
         if self.revert_error:
             raise self.revert_error
+
+    def read_link_key(self, address: str) -> bytes:
+        self.calls.append(f"key {address}")
+        if address == "11:22:33:44:55:66":
+            return KEY
+        if address == "OS:ER:RO:R0:00:00":
+            raise OSError("読めない")
+        raise EarphoneKeyNotFound
+
+
+def test_read_key_ok() -> None:
+    assert Helper(FakeBackend()).handle(("key", "11:22:33:44:55:66")) == ("ok", KEY)
+
+
+@pytest.mark.parametrize("address", ["AA:AA:AA:AA:AA:AA", "OS:ER:RO:R0:00:00"])
+def test_read_key_missing_or_unreadable(address: str) -> None:
+    assert Helper(FakeBackend()).handle(("key", address)) == ("error", "EARPHONE_NO_KEY")
+
+
+@pytest.mark.parametrize("command", [("key",), ("other", "x"), ("key", "a", "b"), 3])
+def test_malformed_commands_are_unknown(command: object) -> None:
+    status, value = Helper(FakeBackend()).handle(command)
+    assert status == "error"
+    assert str(value).startswith("知らない命令")
 
 
 def test_switch_ok() -> None:

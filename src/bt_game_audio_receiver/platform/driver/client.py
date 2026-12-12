@@ -23,6 +23,11 @@ Launcher = Callable[[str, list[str]], bool]
 
 _HELPER_MODULE = "bt_game_audio_receiver.platform.driver.helper"
 _CONNECT_TIMEOUT = 30.0  # 切り替え係がつないでくるまで待つ秒
+# 係の返事を待つ秒の上限。Windows の機器の管理（PnP）が詰まると、係が返事をしないまま止まるため
+# （06 の 3.5。実機で、切り替えはふだん 0.6 秒・戻しは 3 秒前後）
+SWITCH_TIMEOUT = 20.0
+REVERT_TIMEOUT = 30.0
+KEY_TIMEOUT = 10.0
 
 
 class DriverError(Exception):
@@ -84,11 +89,18 @@ class DriverSwitcher:
 
     def switch(self) -> float:
         """WinUSB に切り替える。かかった秒を返す。"""
-        return self._request("switch")
+        return float(self._request("switch", SWITCH_TIMEOUT, Failure.SWITCH_FAILED))  # type: ignore[arg-type]
 
     def revert(self) -> float:
         """Windows のドライバーに戻す。かかった秒を返す。"""
-        return self._request("revert")
+        return float(self._request("revert", REVERT_TIMEOUT, Failure.REVERT_FAILED))  # type: ignore[arg-type]
+
+    def read_earphone_key(self, address: str) -> bytes:
+        """Windows がイヤホンと結んだ鍵を、係に読んでもらう（NF-SC-03）。記録に出さないこと。"""
+        value = self._request(("key", address), KEY_TIMEOUT, Failure.EARPHONE_NO_KEY)
+        if not isinstance(value, bytes):
+            raise DriverError(Failure.EARPHONE_NO_KEY)
+        return value
 
     def close(self) -> None:
         """切り替え係を終わらせる（切り替えたままなら、係が戻してから終わる）。"""
@@ -99,23 +111,29 @@ class DriverSwitcher:
         self._conn.close()
         self._conn = None
 
-    def _request(self, command: str) -> float:
+    def _request(self, command: object, timeout: float, fallback: Failure) -> object:
+        """命令を送り、返事の値を返す。
+
+        失敗は fallback（係の返事に Failure の名前があれば、その名前）で知らせる。
+        """
         if self._conn is None:
             raise RuntimeError("start() の前に呼ばれた")
         try:
             self._conn.send(command)
+            if not self._conn.poll(timeout):
+                # 係が返事をしない（PnP が詰まったなど）。この係にはもう頼めないので手放す
+                self._conn = None
+                raise DriverError(fallback)
             reply = self._conn.recv()
             assert isinstance(reply, tuple)  # 係の返事はいつも (状態, 値) の組
             status, value = reply
         except (EOFError, OSError) as e:
             # 切り替え係が落ちた。戻しの途中なら「戻せない」として扱う
             self._conn = None
-            failure = Failure.REVERT_FAILED if command == "revert" else Failure.SWITCH_FAILED
-            raise DriverError(failure) from e
+            raise DriverError(fallback) from e
         if status == "ok":
-            return float(value)
+            return value
         # 係の返事が Failure の名前でない（知らない命令への返事など）ときも、DriverError にそろえる
-        fallback = Failure.REVERT_FAILED if command == "revert" else Failure.SWITCH_FAILED
         raise DriverError(Failure.__members__.get(str(value), fallback))
 
 

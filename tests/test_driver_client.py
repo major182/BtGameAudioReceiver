@@ -21,7 +21,7 @@ from bt_game_audio_receiver.platform.driver.client import (
 )
 from bt_game_audio_receiver.platform.driver.helper import Helper, serve
 
-from .test_driver_helper import FakeBackend
+from .test_driver_helper import KEY, FakeBackend
 
 
 def thread_launcher(backend: FakeBackend, threads: list[threading.Thread]) -> client.Launcher:
@@ -53,6 +53,21 @@ def test_switch_and_revert_through_pipe() -> None:
     threads[0].join(5)
     assert backend.calls == ["switch", "revert"]
     assert not sw.started
+
+
+def test_read_earphone_key_through_pipe() -> None:
+    """鍵は名前付きパイプ（合言葉つき）で受け取る。見つからなければ失敗（NF-SC-03）。"""
+    backend = FakeBackend()
+    threads: list[threading.Thread] = []
+    sw = DriverSwitcher(thread_launcher(backend, threads))
+    sw.start()
+    assert sw.read_earphone_key("11:22:33:44:55:66") == KEY
+    with pytest.raises(DriverError) as e:
+        sw.read_earphone_key("AA:AA:AA:AA:AA:AA")
+    assert e.value.failure is Failure.EARPHONE_NO_KEY
+    assert sw.started  # 鍵がないだけなら、係はそのまま使える
+    sw.close()
+    threads[0].join(5)
 
 
 def test_close_reverts_if_still_switched() -> None:
@@ -164,8 +179,55 @@ class OddReplyConn:
     def recv(self) -> object:
         return ("error", "知らない命令：x")
 
+    def poll(self, _timeout: float) -> bool:
+        return True
+
     def close(self) -> None:
         pass
+
+
+class SilentConn(OddReplyConn):
+    """返事をしない係の偽物（PnP が詰まって止まった係）。"""
+
+    def __init__(self) -> None:
+        self.waited: list[float] = []
+
+    def poll(self, timeout: float) -> bool:
+        self.waited.append(timeout)
+        return False
+
+
+class NonBytesKeyConn(OddReplyConn):
+    def recv(self) -> object:
+        return ("ok", 1.5)
+
+
+@pytest.mark.parametrize(
+    ("call", "timeout", "failure"),
+    [
+        (lambda sw: sw.switch(), client.SWITCH_TIMEOUT, Failure.SWITCH_FAILED),
+        (lambda sw: sw.revert(), client.REVERT_TIMEOUT, Failure.REVERT_FAILED),
+        (lambda sw: sw.read_earphone_key("x"), client.KEY_TIMEOUT, Failure.EARPHONE_NO_KEY),
+    ],
+)
+def test_no_reply_within_timeout(call, timeout: float, failure: Failure) -> None:  # type: ignore[no-untyped-def]
+    """返事が上限の秒までに来なければ失敗にし、その係は手放す（06 の 3.5）。"""
+    sw = DriverSwitcher()
+    conn = SilentConn()
+    sw._conn = conn
+    with pytest.raises(DriverError) as e:
+        call(sw)
+    assert e.value.failure is failure
+    assert conn.waited == [timeout]
+    assert not sw.started
+
+
+def test_key_reply_that_is_not_bytes() -> None:
+    sw = DriverSwitcher()
+    sw._conn = NonBytesKeyConn()
+    with pytest.raises(DriverError) as e:
+        sw.read_earphone_key("x")
+    assert e.value.failure is Failure.EARPHONE_NO_KEY
 
 
 @pytest.mark.parametrize(
