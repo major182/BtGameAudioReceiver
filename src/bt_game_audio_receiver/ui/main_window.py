@@ -7,7 +7,7 @@ Session は別のスレッドで動くので、状態の知らせは Qt の Sign
 import logging
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -59,6 +59,16 @@ class QtLogHandler(logging.Handler):
         self._bridge.log_line.emit(self.format(record))
 
 
+class OutputComboBox(QComboBox):
+    """出し先の選択欄。一覧を開く直前に、読み直しの合図を出す（#62）。"""
+
+    about_to_open = Signal()
+
+    def showPopup(self) -> None:  # noqa: N802  Qt の名前
+        self.about_to_open.emit()
+        super().showPopup()
+
+
 class MainWindow(QWidget):
     def __init__(
         self,
@@ -67,6 +77,7 @@ class MainWindow(QWidget):
         settings: SettingsStore,
         bridge: Bridge,
         list_devices: Callable[[], list[OutputDevice]],
+        refresh_devices: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._session = session
@@ -88,6 +99,7 @@ class MainWindow(QWidget):
         self.notice = QLabel()  # 中継をやめたときのお知らせ（#59）
         self.notice.setWordWrap(True)
         self._list_devices = list_devices
+        self._refresh_devices = refresh_devices
         self._notice_shown = False
 
         self.start_button = QPushButton("開始")
@@ -99,7 +111,9 @@ class MainWindow(QWidget):
         self.retry_button.clicked.connect(lambda: self._submit(self._session.retry()))
         self.revert_button.clicked.connect(lambda: self._submit(self._session.revert_request()))
 
-        self.output = QComboBox()
+        self.output = OutputComboBox()
+        # 停止中に一覧を開いたら、読み直す（アプリを開いた後につないだイヤホンも出す。#62）
+        self.output.about_to_open.connect(self.refresh_outputs_when_stopped)
         for d in list_devices():
             self.output.addItem(d.name, d.index)
         saved = settings.load().output_device_name
@@ -183,20 +197,45 @@ class MainWindow(QWidget):
         if self._closing and snap.state is State.STOPPED:
             self.close()
 
-    def reload_outputs(self) -> None:
+    def refresh_outputs_when_stopped(self) -> None:
+        """停止中なら、出し先の一覧を新しくする（一覧を開いたとき・窓に戻ってきたとき。#62）。
+
+        音の部品の一覧は起動したときのままなので、作り直して読み直させる。作り直すと開いている
+        出力が使えなくなるため、出力を開いていない停止中だけ行う（動いている間は、中継をやめた
+        ときに Session が読み直す）。前回選んだ出し先が現れていたら、それを選ぶ。
+        """
+        if self._session.machine.state is not State.STOPPED:
+            return
+        if self._refresh_devices is not None:
+            try:
+                self._refresh_devices()
+            except Exception:  # noqa: BLE001  読み直せなくても、今の一覧のまま使える
+                logger.warning("出し先の一覧を読み直せませんでした", exc_info=True)
+                return
+        # 停止中は、消えた出し先を残さない（切断したイヤホンを選べてしまうため。実機）。
+        # 前回の出し先の名前は設定に残るので、また現れれば選び直す
+        self.reload_outputs(prefer=self._settings.load().output_device_name, keep_missing=False)
+        self._session.pipeline.device = self.output.currentData()
+        self._session.output_name = self.output.currentText()
+
+    def reload_outputs(self, prefer: str = "", keep_missing: bool = True) -> None:
         """出し先の一覧を読み直す。選んでいた名前は残す（設定と中継の相手を変えないため）。
 
-        いまは消えている出し先（オフにした Bluetooth のイヤホン）も、名前だけ残す。
-        番号は持たない（None：既定の出し先）。
+        prefer（前回選んだ出し先）が一覧にあれば、それを選ぶ。
+        keep_missing なら、いまは消えている出し先（中継の間にオフにした Bluetooth のイヤホン）も、
+        名前だけ残す。番号は持たない（None：既定の出し先）。残さないときは、一覧の先頭を選ぶ。
         """
         name = self.output.currentText()
         self.output.blockSignals(True)  # 読み直しを「選び直した」と扱わない
         self.output.clear()
         for d in self._list_devices():
             self.output.addItem(d.name, d.index)
-        if (i := self.output.findText(name)) >= 0:
-            self.output.setCurrentIndex(i)
-        elif name:
+        found = self.output.findText(prefer) if prefer else -1
+        if found < 0:
+            found = self.output.findText(name)
+        if found >= 0:
+            self.output.setCurrentIndex(found)
+        elif name and keep_missing:
             self.output.addItem(name, None)
             self.output.setCurrentIndex(self.output.count() - 1)
         self.output.blockSignals(False)
@@ -237,6 +276,12 @@ class MainWindow(QWidget):
         self.log_toggle.setText("記録を閉じる" if opened else "記録を開く")
         self.log_toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
         self.adjustSize()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802  Qt の名前
+        """窓に戻ってきたら（前面になったら）、出し先の一覧を新しくする（#62）。"""
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.refresh_outputs_when_stopped()
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802  Qt の名前
         """窓を閉じる：Windows に戻してから閉じる（BR-02）。

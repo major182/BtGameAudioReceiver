@@ -13,11 +13,12 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from bt_game_audio_receiver.app.session import Snapshot  # noqa: E402
 from bt_game_audio_receiver.core.failures import Failure, RelayNotice, notice_for  # noqa: E402
-from bt_game_audio_receiver.core.state import State, StateMachine  # noqa: E402
+from bt_game_audio_receiver.core.state import Event, State, StateMachine  # noqa: E402
 from bt_game_audio_receiver.platform.audio.output import OutputDevice  # noqa: E402
 from bt_game_audio_receiver.platform.store.settings import Settings, SettingsStore  # noqa: E402
 from bt_game_audio_receiver.ui.main_window import Bridge, MainWindow, QtLogHandler  # noqa: E402
@@ -220,3 +221,102 @@ def test_relay_notice_shows_and_reloads_outputs(
     w._list_devices = lambda: [OutputDevice(7, "スピーカー")]
     w.apply_snapshot(Snapshot(State.WAITING, None, "", notice=RelayNotice.NO_KEY))
     assert w.output.currentData() == 7
+
+
+# --- 停止中に出し先の一覧を新しくする（#62） ---
+
+
+def make_window(
+    tmp_path: Path, devices: list[list[OutputDevice]], saved: str, refresh_error: bool = False
+) -> tuple[MainWindow, FakeSession, list[str]]:
+    """devices は、一覧を読むたびに先頭から1つずつ返す（最後の1つは繰り返す）。"""
+    session = FakeSession()
+    store = SettingsStore(tmp_path / "settings.json")
+    store.save(Settings(output_device_name=saved))
+    events: list[str] = []
+
+    def list_devices() -> list[OutputDevice]:
+        return devices.pop(0) if len(devices) > 1 else devices[0]
+
+    def refresh() -> None:
+        events.append("refresh")
+        if refresh_error:
+            raise OSError("読み直せない")
+
+    w = MainWindow(session, FakeThread(), store, Bridge(), list_devices, refresh)  # type: ignore[arg-type]
+    w._timer.stop()
+    return w, session, events
+
+
+JVC = OutputDevice(20, "ヘッドホン (JVC)")
+
+
+def test_saved_output_that_appears_later_is_selected(app: QApplication, tmp_path: Path) -> None:
+    """起動のときになかった前回の出し先（後からつないだイヤホン）が現れたら、それを選ぶ。"""
+    w, session, events = make_window(tmp_path, [DEVICES, [*DEVICES, JVC]], saved=JVC.name)
+    assert w.output.currentText() == "G435"  # 起動のときはない
+    w.refresh_outputs_when_stopped()
+    assert events == ["refresh"]
+    assert w.output.currentText() == JVC.name
+    assert session.pipeline.device == 20
+    assert session.output_name == JVC.name
+    assert session.calls == []  # 読み直しは選び直しと扱わない
+    w.deleteLater()
+
+
+def test_refresh_keeps_current_when_saved_is_absent(app: QApplication, tmp_path: Path) -> None:
+    """前回の出し先がまだない：いま選んでいる出し先のまま、番号だけ新しくする。"""
+    w, session, _ = make_window(tmp_path, [DEVICES, [OutputDevice(9, "G435")]], saved=JVC.name)
+    w.refresh_outputs_when_stopped()
+    assert w.output.currentText() == "G435"
+    assert session.pipeline.device == 9
+    w.deleteLater()
+
+
+def test_no_refresh_while_running_or_on_error(app: QApplication, tmp_path: Path) -> None:
+    """動いている間は作り直さない（開いている出力が使えなくなる）。読み直せなければ今の一覧のまま。"""
+    w, session, events = make_window(tmp_path, [DEVICES, [*DEVICES, JVC]], saved=JVC.name)
+    session.machine.handle(Event.START)  # 停止中でない
+    w.refresh_outputs_when_stopped()
+    assert events == []
+    w.deleteLater()
+    w, session, events = make_window(
+        tmp_path, [DEVICES, [*DEVICES, JVC]], saved=JVC.name, refresh_error=True
+    )
+    w.refresh_outputs_when_stopped()
+    assert events == ["refresh"]
+    assert w.output.count() == 2
+    w.deleteLater()
+
+
+def test_opening_list_or_activating_window_refreshes(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一覧を開いたとき・窓に戻ってきたときに読み直す。前面でない変化では読み直さない。"""
+    w, _, events = make_window(tmp_path, [DEVICES], saved="")
+    w.output.showPopup()
+    w.output.hidePopup()
+    assert events == ["refresh"]
+    monkeypatch.setattr(w, "isActiveWindow", lambda: False)
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert events == ["refresh"]
+    monkeypatch.setattr(w, "isActiveWindow", lambda: True)
+    w.changeEvent(QEvent(QEvent.Type.ActivationChange))
+    assert events == ["refresh", "refresh"]
+    w.deleteLater()
+
+
+def test_disconnected_output_is_removed_when_stopped(app: QApplication, tmp_path: Path) -> None:
+    """停止中に切断した出し先は一覧から消し、先頭を選ぶ。保存した名前は残し、また現れたら選ぶ（実機）。"""
+    w, session, _ = make_window(
+        tmp_path, [[*DEVICES, JVC], DEVICES, [*DEVICES, JVC]], saved=JVC.name
+    )
+    assert w.output.currentText() == JVC.name
+    w.refresh_outputs_when_stopped()  # 切断した
+    assert w.output.findText(JVC.name) < 0
+    assert w.output.currentText() == "G435"
+    assert session.pipeline.device == 15
+    assert w._settings.load().output_device_name == JVC.name
+    w.refresh_outputs_when_stopped()  # またつながった
+    assert w.output.currentText() == JVC.name
+    w.deleteLater()

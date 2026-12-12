@@ -18,7 +18,10 @@ def main(argv: list[str]) -> int:  # pragma: no cover  窓と部品を実際に�
     from bt_game_audio_receiver.app.factory import build_session  # noqa: PLC0415
     from bt_game_audio_receiver.app.logs import setup_logging  # noqa: PLC0415
     from bt_game_audio_receiver.app.session import SessionThread  # noqa: PLC0415
-    from bt_game_audio_receiver.platform.audio.output import list_output_devices  # noqa: PLC0415
+    from bt_game_audio_receiver.platform.audio.output import (  # noqa: PLC0415
+        list_output_devices,
+        refresh_devices,
+    )
     from bt_game_audio_receiver.platform.store import paths  # noqa: PLC0415
     from bt_game_audio_receiver.platform.store.settings import SettingsStore  # noqa: PLC0415
     from bt_game_audio_receiver.ui.main_window import Bridge, MainWindow, QtLogHandler  # noqa: PLC0415
@@ -30,7 +33,12 @@ def main(argv: list[str]) -> int:  # pragma: no cover  窓と部品を実際に�
     thread = SessionThread()
     session = build_session(bridge.snapshot.emit)
     window = MainWindow(
-        session, thread, SettingsStore(paths.settings_file(root)), bridge, list_output_devices
+        session,
+        thread,
+        SettingsStore(paths.settings_file(root)),
+        bridge,
+        list_output_devices,
+        refresh_devices,
     )
     window.show()
     thread.submit(session.recover())  # 前回、切り替えたまま終わっていたら先に戻す
