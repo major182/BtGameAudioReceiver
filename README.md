@@ -42,6 +42,7 @@ uv run python -m bt_game_audio_receiver
 
 - 「開始」を押すと管理者の確認が出ます。そのあと Switch 2 の Bluetooth の設定から `BtGameAudioReceiver-dev` を登録してください
 - 使い終わったら「停止」か窓の × で、Bluetooth が Windows に戻ります
+- 窓の「音量」で、ツールの中の音量を変えられます。音量は出し先ごとに覚え、次に起動したときも同じ出し先なら前の音量になります
 
 ### Bluetooth のイヤホン・ヘッドホンで聞く
 

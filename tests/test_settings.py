@@ -23,3 +23,31 @@ def test_broken_file_asks_consent_again(tmp_path: Path, content: str) -> None:
     p = tmp_path / "settings.json"
     p.write_text(content, encoding="utf-8")
     assert SettingsStore(p).load().consented is False
+
+
+def test_volumes_are_saved_per_output(tmp_path: Path) -> None:
+    """出し先ごとの音量を保存して読み直す。覚えていない出し先は 100（F-AU-05）。"""
+    store = SettingsStore(tmp_path / "settings.json")
+    store.save(Settings(volumes={"G435": 30, "ヘッドホン (JVC)": 0}))
+    loaded = store.load()
+    assert loaded.volume_for("G435") == 30
+    assert loaded.volume_for("ヘッドホン (JVC)") == 0
+    assert loaded.volume_for("スピーカー") == 100
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [
+        ('"30"', {}),
+        ('{"a": 0, "b": 100}', {"a": 0, "b": 100}),
+        ('{"a": -1, "b": 101}', {}),
+        ('{"a": true, "b": "50", "c": 50.0, "d": null}', {}),
+    ],
+)
+def test_broken_volumes_are_dropped(tmp_path: Path, raw: str, kept: dict[str, int]) -> None:
+    """形の違う音量・範囲の外の値は捨てる（境界値 0・100 は残す）。ほかの設定は読める。"""
+    p = tmp_path / "settings.json"
+    p.write_text(f'{{"consented": true, "volumes": {raw}}}', encoding="utf-8")
+    loaded = SettingsStore(p).load()
+    assert loaded.consented is True
+    assert loaded.volumes == kept

@@ -1,6 +1,7 @@
 """音の流れ（06 の 3.2）の単体テスト。出力は偽物に差し替える。"""
 
 import numpy as np
+import pytest
 
 from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.core.audio import FloatFrames, JitterBuffer
@@ -108,6 +109,9 @@ class FakeRelay:
     def on_media(self, payload: bytes) -> None:
         self.events.append(("media", payload))
 
+    def set_gain(self, gain: float) -> None:
+        self.gain = gain  # 送った順の記録には入れない（ほかのテストの期待を変えないため）
+
     def reset(self) -> None:
         self.events.append("reset")
 
@@ -161,3 +165,28 @@ def test_use_relay_ends_hold() -> None:
     relay = FakeRelay()
     p.use_relay(relay)
     assert not p.holding and p.relay is relay
+
+
+def test_gain_is_applied_before_buffering() -> None:
+    """音量の倍率を、ため込む前に掛ける。1.0 のときは受けたまま（F-AU-05）。"""
+    p, _ = make()
+    n = 2400  # ため込みの量（0.05 秒）。これだけたまると鳴らし始める
+    p.on_media(b"a" * n)
+    p.set_gain(0.25)
+    p.on_media(b"b" * n)
+    assert p.buffer is not None
+    out = np.zeros((2 * n, 2), np.float32)
+    p.buffer.pull(out)
+    assert out[:n] == pytest.approx(0.1)  # 変える前に届いた音
+    assert out[n:] == pytest.approx(0.025)
+
+
+def test_gain_is_passed_to_relay() -> None:
+    """中継に替えたとき・中継の間に変えたとき、中継にも倍率を伝える。"""
+    p, _ = make()
+    p.set_gain(0.5)
+    relay = FakeRelay()
+    p.use_relay(relay)
+    assert relay.gain == 0.5
+    p.set_gain(0.81)
+    assert relay.gain == 0.81

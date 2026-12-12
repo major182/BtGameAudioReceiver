@@ -389,3 +389,70 @@ def test_empty_payload_is_ignored() -> None:
         assert env.relay.queue is None
 
     asyncio.run(main())
+
+
+class LoudDecoder:
+    """大きさ 0.8 の音を返す（倍率が掛かったかを見るため）。"""
+
+    def decode_media_payload(self, payload: bytes) -> list[FloatFrames]:
+        return [np.full((128 * (payload[0] & 0x0F), 2), 0.8, np.float32)]
+
+
+def test_gain_is_applied_when_reencoding() -> None:
+    """変換し直して送るときは、戻した音に倍率を掛けてから変換する（F-AU-05）。"""
+
+    async def main() -> None:
+        env = Env(cap(max_bitpool=38))
+        seen: list[float] = []
+        env.relay._decoder_factory = LoudDecoder
+        env.relay.set_source_format(SWITCH, 53)
+        env.relay.set_gain(0.25)
+        env.relay.on_media(payload(1))
+        await settle()
+        encoder = env.encoders[0]
+        orig = encoder.encode
+
+        def encode(frames: FloatFrames) -> list[bytes]:
+            seen.append(float(frames.max()))
+            return orig(frames)
+
+        encoder.encode = encode  # type: ignore[method-assign]
+        env.relay.on_media(payload(1))
+        assert seen == [pytest.approx(0.2)]
+        assert "suspend" not in env.link.calls  # 変換し直す間は、送り直さない
+        await env.relay.close()
+
+    asyncio.run(main())
+
+
+def test_gain_below_full_switches_pass_through_to_reencode() -> None:
+    """SBC のまま送っている間に 100% 未満にした：送り直して、変換し直す送り方に替える。
+
+    初めから 100% 未満なら、形式が収まっても変換し直す。100% に戻しても送り直さない。
+    """
+
+    async def main() -> None:
+        env = Env(cap(max_bitpool=53))
+        env.relay.set_source_format(SWITCH, 53)
+        env.relay.on_media(payload(1))
+        await settle()
+        assert env.relay.pass_through is True
+        env.relay.set_gain(1.0)  # 100% のままなら何もしない
+        assert "suspend" not in env.link.calls
+        env.relay.set_gain(0.5)
+        await settle()
+        assert "suspend" in env.link.calls
+        assert env.senders[0].stopped.is_set()
+        env.relay.on_media(payload(1))
+        await settle()
+        assert env.relay.pass_through is False
+        suspends = env.link.calls.count("suspend")
+        env.relay.set_gain(1.0)
+        await settle()
+        assert env.link.calls.count("suspend") == suspends  # 途切れさせない
+        assert env.relay.pass_through is False
+        await env.relay.close()
+        env.relay.set_gain(0.5)  # 閉じた後は送り直さない
+        assert env.link.calls.count("suspend") == suspends
+
+    asyncio.run(main())

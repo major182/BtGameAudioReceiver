@@ -15,6 +15,8 @@ import logging
 from collections.abc import Callable, Coroutine
 from typing import Protocol
 
+import numpy as np
+
 from bt_game_audio_receiver.core.audio import FloatFrames
 from bt_game_audio_receiver.core.relay import (
     FrameQueue,
@@ -94,6 +96,20 @@ class EarphoneRelay:
         self._closed = False
         # 止める（SUSPEND）の途中。次の送り始めは、これが終わってから合図を出す（順番を守る）
         self._suspending: asyncio.Task[None] | None = None
+        # 音に掛ける倍率（音量。F-AU-05）。SBC のまま送るときは掛けられない
+        self._gain = 1.0
+
+    def set_gain(self, gain: float) -> None:
+        """音量を変える（F-AU-05）。
+
+        変換し直して送っているときは、次の音から掛ける。SBC のまま送っているときは掛けられない
+        ので、100% でなくなったら送り始めからやり直し、変換し直す送り方に替える（約 0.1〜1 秒
+        途切れる）。100% に戻したときは、途切れさせないよう変換し直すまま続ける。
+        """
+        self._gain = gain
+        if self.pass_through and gain != 1.0 and not self._closed:
+            logger.info("音量を変えたので、イヤホンへの送り方を変換し直しに替えます")
+            self.reset()
 
     def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
         """ゲーム機と決めた形式を受け取る（受け取りの部品が、音の通り道ができたときに知らせる）。"""
@@ -118,6 +134,8 @@ class EarphoneRelay:
             return
         assert self._decoder is not None and self._encoder is not None
         for pcm in self._decoder.decode_media_payload(payload):
+            if self._gain != 1.0:
+                pcm = pcm * np.float32(self._gain)
             self.queue.push(self._encoder.encode(pcm))
 
     def _begin(self, first_frame: bytes) -> None:
@@ -127,7 +145,12 @@ class EarphoneRelay:
             fmt, max_bitpool = self.source
         else:  # 形式の知らせが来ていなければ、枠の頭から読む（そのまま送るかは決められない）
             fmt, max_bitpool = parse_header(first_frame)[0], 0
-        self.pass_through = self.source is not None and can_pass_through(fmt, max_bitpool, cap)
+        # 音量が 100% でなければ、音に倍率を掛けるため変換し直す（SBC のままでは掛けられない）
+        self.pass_through = (
+            self.source is not None
+            and self._gain == 1.0
+            and can_pass_through(fmt, max_bitpool, cap)
+        )
         if self.pass_through:
             send_fmt, lo, hi = fmt, cap.min_bitpool, max_bitpool
             silence = None  # そのまま送るときは無音の枠を作れないので、足りない回は送らない
