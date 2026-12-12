@@ -120,6 +120,9 @@ class FakeRelay:
     def on_media(self, payload: bytes) -> None:
         self.media.append(payload)
 
+    def set_gain(self, gain: float) -> None:
+        self.gain = gain  # 送った順の記録には入れない（ほかのテストの期待を変えないため）
+
     def reset(self) -> None:
         pass
 
@@ -1113,5 +1116,16 @@ def test_earphone_not_answering_is_retried_until_limit(limit: float, relayed: bo
             assert env.receivers[0].calls == [f"connect {EARPHONE}", f"forget {EARPHONE}"]
             assert s.notice is RelayNotice.CONNECT_FAILED
         await s.stop()
+
+    run(flow)
+
+
+def test_set_volume_reaches_pipeline() -> None:
+    """音量は、止まっている間も音の流れに覚えさせる（F-AU-05）。"""
+    env = Env()
+
+    async def flow() -> None:
+        await env.session.set_volume(0.36)
+        assert env.session.pipeline.gain == 0.36
 
     run(flow)

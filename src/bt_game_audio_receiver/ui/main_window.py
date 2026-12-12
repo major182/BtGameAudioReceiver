@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from bt_game_audio_receiver.app.presenter import View, format_text, present
 from bt_game_audio_receiver.app.session import Session, SessionThread, Snapshot
+from bt_game_audio_receiver.core.audio import MAX_VOLUME, MIN_VOLUME, volume_gain
 from bt_game_audio_receiver.core.state import State
 from bt_game_audio_receiver.platform.audio.output import OutputDevice
 from bt_game_audio_receiver.platform.store.settings import SettingsStore
@@ -123,6 +125,17 @@ class MainWindow(QWidget):
         session.pipeline.device = self.output.currentData()
         session.output_name = self.output.currentText()  # Bluetooth の機器なら、開始と同時に中継へ
 
+        # 音量（F-AU-05）。出し先ごとに覚え、出し先を替えたらその出し先の音量にする
+        self.volume = QSlider(Qt.Orientation.Horizontal)
+        self.volume.setRange(MIN_VOLUME, MAX_VOLUME)
+        self.volume_label = QLabel()
+        self.volume_label.setMinimumWidth(40)  # 「100%」で幅が変わって、つまみが動かないように
+        self.volume.valueChanged.connect(self.on_volume_changed)
+        # つまみを引いている間は保存しない（1目盛りごとにファイルを書かない）。離したら保存する
+        self.volume.sliderReleased.connect(lambda: self._save_volume(self.volume.value()))
+        self._show_saved_volume()
+        session.pipeline.set_gain(volume_gain(self.volume.value()))  # まだ動いていないので直接
+
         self.peer = QLabel()
         self.format = QLabel()
 
@@ -146,6 +159,10 @@ class MainWindow(QWidget):
         out_row = QHBoxLayout()
         out_row.addWidget(QLabel("出し先："))
         out_row.addWidget(self.output, 1)
+        volume_row = QHBoxLayout()
+        volume_row.addWidget(QLabel("音量："))
+        volume_row.addWidget(self.volume, 1)
+        volume_row.addWidget(self.volume_label)
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
@@ -154,6 +171,7 @@ class MainWindow(QWidget):
         layout.addLayout(failure_buttons)
         layout.addLayout(buttons)
         layout.addLayout(out_row)
+        layout.addLayout(volume_row)
         layout.addWidget(self.peer)
         layout.addWidget(self.format)
         layout.addWidget(self.log_toggle)
@@ -239,6 +257,9 @@ class MainWindow(QWidget):
             self.output.addItem(name, None)
             self.output.setCurrentIndex(self.output.count() - 1)
         self.output.blockSignals(False)
+        if self.output.currentText() != name:  # 選ばれた出し先が替わったら、その音量にする
+            self._show_saved_volume()
+            self._submit(self._session.set_volume(volume_gain(self.volume.value())))
 
     def _refresh_format(self) -> None:
         p = self._session.pipeline
@@ -269,6 +290,28 @@ class MainWindow(QWidget):
         self._session.output_name = self.output.currentText()
         self._settings.save(settings)
         self._submit(self._session.change_output(self.output.currentData()))
+        self._show_saved_volume()
+        self._submit(self._session.set_volume(volume_gain(self.volume.value())))
+
+    def on_volume_changed(self, value: int) -> None:
+        """音量のつまみが動いた（F-AU-05）。すぐ音に効かせ、引いている途中でなければ保存する。"""
+        self.volume_label.setText(f"{value}%")
+        self._submit(self._session.set_volume(volume_gain(value)))
+        if not self.volume.isSliderDown():  # キー・ホイールで変えたとき
+            self._save_volume(value)
+
+    def _save_volume(self, value: int) -> None:
+        settings = self._settings.load()
+        settings.volumes[self.output.currentText()] = value
+        self._settings.save(settings)
+
+    def _show_saved_volume(self) -> None:
+        """選んでいる出し先で前に使った音量を、つまみに出す（音へは呼んだ側が伝える）。"""
+        value = self._settings.load().volume_for(self.output.currentText())
+        self.volume.blockSignals(True)  # 出しただけで保存・送信しない
+        self.volume.setValue(value)
+        self.volume.blockSignals(False)
+        self.volume_label.setText(f"{value}%")
 
     def on_log_toggled(self, opened: bool) -> None:
         """記録の欄の開閉（F-ST-05・F-UI-01：開いたときだけ窓が伸びる）。"""

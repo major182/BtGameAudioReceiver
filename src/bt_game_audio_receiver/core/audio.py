@@ -112,6 +112,23 @@ class JitterBuffer:
             self._playing = False
 
 
+# 音量の目盛り（F-AU-05）。0〜100 で、既定は 100（受けたままの大きさ）
+MIN_VOLUME = 0
+MAX_VOLUME = 100
+DEFAULT_VOLUME = MAX_VOLUME
+
+
+def volume_gain(volume: int) -> float:
+    """音量の目盛り（0〜100）を、音に掛ける倍率（0.0〜1.0）に直す（06 の 3.2）。
+
+    人の耳は大きさを比で感じるので、目盛りに比例させると、上の方では変わった気がせず、
+    下の方で急に小さくなる。2乗にして、目盛りの動きと聞こえ方を近づける。
+    範囲の外の値は端に寄せる（壊れた設定を読んでも大きくしすぎないため）。
+    """
+    v = min(max(volume, MIN_VOLUME), MAX_VOLUME)
+    return (v / MAX_VOLUME) ** 2
+
+
 def frames_for(seconds: float, rate: int) -> int:
     """秒をフレームの数に直す（ため込みの量の指定に使う）。端数は切り上げる。"""
     if seconds < 0 or rate <= 0:

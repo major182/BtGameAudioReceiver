@@ -215,6 +215,10 @@ class Session:
             if self.machine.state is State.PLAYING:
                 self._fail(Failure.NO_OUTPUT)
 
+    async def set_volume(self, gain: float) -> None:
+        """音量を変える（F-AU-05）。音の流れと同じスレッドで行う。止まっている間も覚えておく。"""
+        self.pipeline.set_gain(gain)
+
     async def recover(self) -> None:
         """起動したとき：「切り替えたまま」の記録があれば、先に戻す（BR-02・NF-RL-01）。"""
         if not self._record.exists():

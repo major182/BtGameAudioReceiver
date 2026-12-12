@@ -8,6 +8,8 @@
 from collections.abc import Callable
 from typing import Protocol
 
+import numpy as np
+
 from bt_game_audio_receiver.core.audio import FloatFrames, JitterBuffer, frames_for
 from bt_game_audio_receiver.core.relay import SbcFormat
 
@@ -41,6 +43,8 @@ class Relay(Protocol):
 
     def reset(self) -> None: ...
 
+    def set_gain(self, gain: float) -> None: ...
+
     @property
     def latency_ms(self) -> float | None: ...
 
@@ -68,6 +72,14 @@ class AudioPipeline:
         # 中継を待っている（出し先が Bluetooth の機器で、イヤホンにつながる前）。待つ間の音は
         # 捨てる。その出し先は Bluetooth をオフにすると消えるので、PC の出力として開かない（#58）
         self.holding = False
+        # 音に掛ける倍率（音量。F-AU-05）。1.0 は受けたままの大きさ
+        self.gain = 1.0
+
+    def set_gain(self, gain: float) -> None:
+        """音量を変える（F-AU-05）。次に届く音から効く。中継していれば中継にも伝える。"""
+        self.gain = gain
+        if self.relay is not None:
+            self.relay.set_gain(gain)
 
     def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
         """ゲーム機と決めた形式を覚え、中継していれば伝える。"""
@@ -90,6 +102,7 @@ class AudioPipeline:
         self._close_output()
         self.holding = False
         self.relay = relay
+        relay.set_gain(self.gain)
         if self._source_format is not None:
             relay.set_source_format(*self._source_format)
 
@@ -111,7 +124,9 @@ class AudioPipeline:
                 self.buffer = JitterBuffer(frames.shape[1], frames_for(PREBUFFER_SECONDS, rate))
                 self.output = self._output_factory(self.buffer, rate, self.device)
                 self.output.start()
-            self.buffer.push(frames)
+            # ため込む前に掛ける（出力の呼び出しの中は時間が厳しいので、計算を持ち込まない）。
+            # 変わるまでの遅れは、ため込みの分（約 50 ms）で、聞いて気にならない
+            self.buffer.push(frames if self.gain == 1.0 else frames * np.float32(self.gain))
 
     def reset(self) -> None:
         """接続が切れた・止めるとき：出力を閉じ、ためた音を捨てる。次の音でまた作り直す。"""

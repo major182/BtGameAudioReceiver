@@ -3,7 +3,12 @@
 import numpy as np
 import pytest
 
-from bt_game_audio_receiver.core.audio import JitterBuffer, frames_for, to_float_frames
+from bt_game_audio_receiver.core.audio import (
+    JitterBuffer,
+    frames_for,
+    to_float_frames,
+    volume_gain,
+)
 
 
 def stereo(n: int, value: float = 0.5) -> np.ndarray:
@@ -149,3 +154,12 @@ def test_frames_for(seconds: float, rate: int, expected: int) -> None:
 def test_frames_for_invalid(seconds: float, rate: int) -> None:
     with pytest.raises(ValueError):
         frames_for(seconds, rate)
+
+
+@pytest.mark.parametrize(
+    ("volume", "gain"),
+    [(-1, 0.0), (0, 0.0), (1, 0.0001), (50, 0.25), (99, 0.9801), (100, 1.0), (101, 1.0)],
+)
+def test_volume_gain_is_squared_and_clamped(volume: int, gain: float) -> None:
+    """音量の目盛りを倍率に直す：2乗にする。範囲の外は端に寄せる（F-AU-05・境界値）。"""
+    assert volume_gain(volume) == pytest.approx(gain)
