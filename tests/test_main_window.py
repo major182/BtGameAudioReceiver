@@ -34,6 +34,7 @@ class FakeSession:
         self.machine = StateMachine()
         self.pipeline = FakePipeline()
         self.calls: list[str] = []
+        self.output_name = ""
 
     async def _record(self, name: str) -> None:
         self.calls.append(name)
@@ -97,6 +98,7 @@ def test_initial_view_and_saved_output(
     assert not w.stop_button.isEnabled()
     assert w.output.currentText() == "スピーカー"  # 前回の出し先を名前で選び直す
     assert session.pipeline.device == 14
+    assert session.output_name == "スピーカー"  # 中継の相手を探すのに使う（#58）
 
 
 def test_consent_is_asked_once(
@@ -155,6 +157,7 @@ def test_output_change_is_saved_and_sent(
     w, session, store, _ = env
     w.output.setCurrentIndex(0)
     assert store.load().output_device_name == "G435"
+    assert session.output_name == "G435"
     assert session.calls == ["output:15"]
 
 

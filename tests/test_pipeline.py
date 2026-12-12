@@ -142,3 +142,22 @@ def test_use_relay_without_known_format() -> None:
     relay = FakeRelay()
     p.use_relay(relay)
     assert relay.events == []
+
+
+def test_hold_drops_media_until_relay_or_release() -> None:
+    """中継を待つ間の音は捨てる。PC に戻したら、次の音で既定の出力を開く（#58）。"""
+    p, outs = make()
+    p.hold()
+    p.on_media(b"abcd")
+    assert outs == [] and p.holding
+    p.release_hold(None)
+    p.on_media(b"abcd")
+    assert len(outs) == 1 and outs[0].device is None
+
+
+def test_use_relay_ends_hold() -> None:
+    p, _ = make()
+    p.hold()
+    relay = FakeRelay()
+    p.use_relay(relay)
+    assert not p.holding and p.relay is relay

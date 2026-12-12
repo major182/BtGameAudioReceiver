@@ -103,6 +103,7 @@ class MainWindow(QWidget):
             self.output.setCurrentIndex(i)
         self.output.currentIndexChanged.connect(self.on_output_changed)
         session.pipeline.device = self.output.currentData()
+        session.output_name = self.output.currentText()  # Bluetooth の機器なら、開始と同時に中継へ
 
         self.peer = QLabel()
         self.format = QLabel()
@@ -194,6 +195,7 @@ class MainWindow(QWidget):
     def on_output_changed(self, _index: int) -> None:
         settings = self._settings.load()
         settings.output_device_name = self.output.currentText()
+        self._session.output_name = self.output.currentText()
         self._settings.save(settings)
         self._submit(self._session.change_output(self.output.currentData()))
 
