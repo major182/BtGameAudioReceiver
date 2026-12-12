@@ -883,3 +883,34 @@ def test_stop_while_connecting_cancels() -> None:
     run(flow)
     assert env.relays == []
     assert env.state is State.STOPPED
+
+
+def test_failed_start_does_not_leave_hold_or_key_for_next_start() -> None:
+    """切り替えに失敗して前回の値が残っても、次の開始で初めの状態に戻す（#58 のレビュー）。
+
+    PC の出し先を選び直せば音を捨てない。別のイヤホンを選び直せば、そのイヤホンの鍵を読み直す。
+    """
+    env = Env(bt_outputs={BT_NAME: EARPHONE, "ヘッドホン (別のイヤホン)": "AABBCCDDEEFF"})
+    env.session.output_name = BT_NAME
+    env.switcher.errors["switch"] = Failure.SWITCH_FAILED
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        assert s.machine.failure is Failure.SWITCH_FAILED
+        assert s.pipeline.holding  # 失敗のままでは残っている
+        s.output_name = "スピーカー"
+        await s.retry()
+        assert not s.pipeline.holding
+        await settle()
+        await s.stop()
+        await settle()
+        s.output_name = "ヘッドホン (別のイヤホン)"
+        await s.start()
+        await settle()
+        assert env.receivers[-1].calls == ["connect AABBCCDDEEFF"]
+        await s.stop()
+
+    run(flow)
+    assert env.switcher.calls.count("key") == 2  # 別のイヤホンでは読み直す

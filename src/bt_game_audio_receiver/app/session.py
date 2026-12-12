@@ -157,6 +157,8 @@ class Session:
         if not self._event(Event.RETRY):
             return
         if self.machine.state is State.SWITCHING:
+            # 失敗の間に出し先を選び直すことがあるので、切り替えの前に中継の予定を立て直す
+            self._plan_relay()
             await self._switch_then_open()
         elif self.machine.state is State.STARTING:
             await self._close_receiver()
@@ -335,7 +337,12 @@ class Session:
         """開始のとき：出し先が Bluetooth の機器なら、その機器への中継を予定する。
 
         Bluetooth をオフにすると出し先は消えるので、オフにする前に調べる。
+        前回の開始の値（相手・鍵・中継を待つ印）は、止め方や失敗の仕方によって残ることがあるので、
+        毎回ここで初めの状態に戻す（別のイヤホンへ前回の鍵でつながない・
+        PC の出力が無音にならない）。
         """
+        self._earphone = self._earphone_key = None
+        self.pipeline.release_hold(self.pipeline.device)
         if self._find_bt_output is None or self._relay_factory is None or not self.output_name:
             return
         try:
@@ -388,13 +395,14 @@ class Session:
         self.pipeline.drop_relay()
         self.pipeline.release_hold(None)
         if relay is not None:
-            asyncio.ensure_future(self._finish_relay(relay))
+            # 後で動く処理なので、相手のアドレスは今の値を渡す（止める処理と重なると消えているため）
+            asyncio.ensure_future(self._finish_relay(relay, self._earphone))
 
-    async def _finish_relay(self, relay: EarphoneRelay) -> None:
+    async def _finish_relay(self, relay: EarphoneRelay, address: str | None) -> None:
         with contextlib.suppress(Exception):
             await relay.close()
-        if self._earphone is not None and self._receiver is not None:
-            self._receiver.forget_earphone(self._earphone)
+        if address is not None and self._receiver is not None:
+            self._receiver.forget_earphone(address)
 
     async def _close_relay(self) -> None:
         """止めるとき：イヤホンとの接続を切ってから、部品を閉じる（3.5）。"""
@@ -405,8 +413,10 @@ class Session:
             self._earphone_task = None
         relay, self._relay = self._relay, None
         self.pipeline.drop_relay()
+        # つながる前に止めたときも、中継を待つ印を残さない
+        self.pipeline.release_hold(self.pipeline.device)
         if relay is not None:
-            await self._finish_relay(relay)
+            await self._finish_relay(relay, self._earphone)
 
     async def _release_bluetooth(self) -> None:
         """切り替える前：Windows の Bluetooth をオフにして、使っている機器を手放させる（#53）。
