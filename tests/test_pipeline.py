@@ -95,3 +95,50 @@ def test_sample_rate_only_while_playing() -> None:
     assert p.sample_rate == 48000
     p.reset()
     assert p.sample_rate is None
+
+
+class FakeRelay:
+    def __init__(self) -> None:
+        self.events: list[object] = []
+        self.latency_ms: float | None = 12.5
+
+    def set_source_format(self, fmt: object, max_bitpool: int) -> None:
+        self.events.append(("format", max_bitpool))
+
+    def on_media(self, payload: bytes) -> None:
+        self.events.append(("media", payload))
+
+    def reset(self) -> None:
+        self.events.append("reset")
+
+
+def test_relay_takes_over_output() -> None:
+    """出し先をイヤホンにすると、PC の出力を閉じて中継に渡す（3.5）。"""
+    from bt_game_audio_receiver.core.relay import SbcFormat
+
+    p, outputs = make()
+    p.set_source_format(SbcFormat(48000, 3, 16, 8, 0), 53)
+    p.on_media(b"ab")
+    relay = FakeRelay()
+    p.use_relay(relay)
+    assert outputs[0].events == ["start", "stop"]  # PC の出力を閉じた
+    assert relay.events == [("format", 53)]  # 覚えていた形式を伝えた
+    p.on_media(b"cd")
+    assert relay.events[-1] == ("media", b"cd")
+    assert len(outputs) == 1  # PC の出力は開かない
+    assert p.latency_ms == 12.5
+    p.set_source_format(SbcFormat(48000, 3, 16, 8, 0), 40)
+    assert relay.events[-2:] == [("media", b"cd"), ("format", 40)]
+    p.reset()
+    assert relay.events[-1:] == ["reset"]
+    assert p.drop_relay() is relay
+    assert p.drop_relay() is None
+    p.on_media(b"ef")
+    assert len(outputs) == 2  # PC に戻ると、次の音で出力を開く
+
+
+def test_use_relay_without_known_format() -> None:
+    p, _ = make()
+    relay = FakeRelay()
+    p.use_relay(relay)
+    assert relay.events == []

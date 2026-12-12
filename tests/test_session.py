@@ -654,3 +654,12 @@ def test_close_while_running_restores_radio_once() -> None:
 
     run(flow)
     assert radio.calls == ["read", "off", "on"]
+
+
+def test_stream_format_goes_to_pipeline() -> None:
+    from bt_game_audio_receiver.core.relay import SbcFormat
+
+    env = Env()
+    fmt = SbcFormat(48000, 3, 16, 8, 0)
+    env.session.on_stream_format(fmt, 53)
+    assert env.session.pipeline._source_format == (fmt, 53)

@@ -19,6 +19,7 @@ from typing import Protocol
 
 from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.core.failures import Failure
+from bt_game_audio_receiver.core.relay import SbcFormat
 from bt_game_audio_receiver.core.state import Event, State, StateMachine
 from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
 from bt_game_audio_receiver.platform.driver.client import DriverError
@@ -188,6 +189,10 @@ class Session:
 
     def on_stream_opened(self) -> None:
         self._event(Event.STREAM_OPENED)
+
+    def on_stream_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
+        """ゲーム機と決めた形式（イヤホンへそのまま送れるかの判断に使う。3.5）。"""
+        self.pipeline.set_source_format(fmt, max_bitpool)
 
     def on_media(self, payload: bytes) -> None:
         if self.machine.state is not State.PLAYING:
