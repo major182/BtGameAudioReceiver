@@ -571,10 +571,9 @@ def test_radio_kept_off_when_it_was_off() -> None:
     assert radio.calls == ["read", "off"]
 
 
-@pytest.mark.parametrize("on", [None])
-def test_radio_not_found_does_nothing(on: bool | None) -> None:
+def test_radio_not_found_does_nothing() -> None:
     """無線が見つからない PC：何もせずに切り替える。"""
-    radio = FakeRadio(on=on)
+    radio = FakeRadio(on=None)
     env = Env(radio=radio)
     run(lambda: start_and_stop(env))
     assert radio.calls == ["read"]

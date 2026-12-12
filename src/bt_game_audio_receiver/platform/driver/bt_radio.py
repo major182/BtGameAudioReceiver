@@ -31,8 +31,11 @@ class WinRadio:
             await asyncio.sleep(0.5)
 
     async def is_on(self) -> bool | None:
-        """オンなら True、オフなら False、無線が見つからなければ None。"""
-        radio = await self._find(0)
+        """オンなら True、オフなら False、無線が見つからなければ None。
+
+        「もう一度」は係が戻した直後に呼ばれ、無線がまだ見えないことがあるので、少し待つ。
+        """
+        radio = await self._find(3)
         return None if radio is None else radio.state == RadioState.ON
 
     async def set_on(self, on: bool) -> bool:
