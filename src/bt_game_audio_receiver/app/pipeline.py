@@ -65,6 +65,9 @@ class AudioPipeline:
         self.output: Output | None = None
         self.relay: Relay | None = None
         self._source_format: tuple[SbcFormat, int] | None = None
+        # 中継を待っている（出し先が Bluetooth の機器で、イヤホンにつながる前）。待つ間の音は
+        # 捨てる。その出し先は Bluetooth をオフにすると消えるので、PC の出力として開かない（#58）
+        self.holding = False
 
     def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
         """ゲーム機と決めた形式を覚え、中継していれば伝える。"""
@@ -72,9 +75,20 @@ class AudioPipeline:
         if self.relay is not None:
             self.relay.set_source_format(fmt, max_bitpool)
 
+    def hold(self) -> None:
+        """中継を待つ：つながるまでの音は捨てる（PC の出力を開かない）。"""
+        self._close_output()
+        self.holding = True
+
+    def release_hold(self, device: int | None) -> None:
+        """中継をやめて PC の出力に戻す（つながらなかった・切れたとき）。次の音で開く。"""
+        self.holding = False
+        self.device = device
+
     def use_relay(self, relay: Relay) -> None:
         """出し先をイヤホンにする：PC の出力を閉じ、次の音から中継に渡す（F-AU-03）。"""
         self._close_output()
+        self.holding = False
         self.relay = relay
         if self._source_format is not None:
             relay.set_source_format(*self._source_format)
@@ -88,6 +102,8 @@ class AudioPipeline:
         """受けた塊を戻してためる。最初の音で出力を開く。イヤホンなら中継に渡す。"""
         if self.relay is not None:
             self.relay.on_media(payload)
+            return
+        if self.holding:
             return
         for frames in self._decoder.decode_media_payload(payload):
             if self.buffer is None:

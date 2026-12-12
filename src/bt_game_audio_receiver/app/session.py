@@ -17,7 +17,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Protocol
 
-from bt_game_audio_receiver.app.pipeline import AudioPipeline
+from bt_game_audio_receiver.app.pipeline import AudioPipeline, Relay
 from bt_game_audio_receiver.core.failures import Failure
 from bt_game_audio_receiver.core.relay import SbcFormat
 from bt_game_audio_receiver.core.state import Event, State, StateMachine
@@ -34,6 +34,8 @@ class Switcher(Protocol):
     def switch(self) -> float: ...
 
     def revert(self) -> float: ...
+
+    def read_earphone_key(self, address: str) -> bytes: ...
 
     def close(self) -> None: ...
 
@@ -58,6 +60,24 @@ class Receiver(Protocol):
     async def run(self) -> None: ...
 
     def stop(self) -> None: ...
+
+    async def connect_earphone(
+        self, address: str, link_key: bytes, on_lost: Callable[[int], None]
+    ) -> object: ...
+
+    def forget_earphone(self, address: str) -> None: ...
+
+
+class EarphoneRelay(Relay, Protocol):
+    """イヤホンへの中継（本番は app.relay.EarphoneRelay）。閉じるとイヤホンとの接続も切る。"""
+
+    async def close(self) -> None: ...
+
+
+# (イヤホンとのつながり, 送る途中の失敗の知らせ先) → 中継
+RelayFactory = Callable[[object, Callable[[Exception], None]], EarphoneRelay]
+# 出し先の名前 → Bluetooth の機器ならアドレス（違えば None）
+FindBluetoothOutput = Callable[[str], str | None]
 
 
 @dataclass(frozen=True)
@@ -91,6 +111,8 @@ class Session:
         listener: Listener,
         radio: Radio | None = None,
         release_wait: float = 1.0,
+        find_bt_output: FindBluetoothOutput | None = None,
+        relay_factory: RelayFactory | None = None,
     ) -> None:
         self.machine = StateMachine()
         self._radio = radio
@@ -98,6 +120,14 @@ class Session:
         self._release_wait = release_wait
         # 開始の前の Bluetooth の状態。戻した後にこの状態へ戻す（None：戻すものがない）
         self._radio_before: bool | None = None
+        self._find_bt_output = find_bt_output
+        self._relay_factory = relay_factory
+        self.output_name = ""  # 画面で選ばれている出し先の名前（中継の相手を探すのに使う）
+        # 中継の相手（3.5・#58）。開始のときに決め、戻した後に消す
+        self._earphone: str | None = None
+        self._earphone_key: bytes | None = None
+        self._earphone_task: asyncio.Task[None] | None = None
+        self._relay: EarphoneRelay | None = None
         self._switcher = switcher
         self._record = record
         self._prepare_firmware = prepare_firmware
@@ -113,6 +143,7 @@ class Session:
     async def start(self) -> None:
         """「開始」：切り替えてから待ち受ける。"""
         if self._event(Event.START):
+            self._plan_relay()
             await self._switch_then_open()
 
     async def stop(self) -> None:
@@ -176,6 +207,9 @@ class Session:
 
     def on_ready(self) -> None:
         self._event(Event.INIT_OK)
+        if self.machine.state is State.WAITING and self._earphone_key is not None:
+            # 部品が使えるようになったらすぐ、ゲーム機を待つ間にイヤホンへつなぐ（時間を隠す）
+            self._earphone_task = asyncio.ensure_future(self._connect_earphone())
 
     def on_connected(self, peer_name: str) -> None:
         self.peer_name = peer_name
@@ -233,6 +267,7 @@ class Session:
     async def _switch_then_open(self) -> None:
         try:
             await self._ensure_switcher()
+            await self._read_earphone_key()
             await self._release_bluetooth()
             # 切り替えの途中で落ちても次の起動で戻せるよう、先に記録を書く
             self._record.mark()
@@ -273,6 +308,7 @@ class Session:
                 self._fail(Failure.NO_DEVICE)
 
     async def _close_receiver(self) -> None:
+        await self._close_relay()
         self.pipeline.reset()
         if self._receiver is not None:
             self._receiver.stop()
@@ -290,7 +326,87 @@ class Session:
             self._fail(Failure.REVERT_FAILED)
             return
         await self._restore_bluetooth()
+        self._earphone = self._earphone_key = None
         self._event(Event.REVERT_OK)
+
+    # --- イヤホンへの中継（3.5・#58） ---
+
+    def _plan_relay(self) -> None:
+        """開始のとき：出し先が Bluetooth の機器なら、その機器への中継を予定する。
+
+        Bluetooth をオフにすると出し先は消えるので、オフにする前に調べる。
+        """
+        if self._find_bt_output is None or self._relay_factory is None or not self.output_name:
+            return
+        try:
+            self._earphone = self._find_bt_output(self.output_name)
+        except Exception:  # noqa: BLE001  調べられなければ、PC の出力のまま
+            logger.warning("出し先が Bluetooth の機器かを調べられませんでした", exc_info=True)
+            self._earphone = None
+        if self._earphone is not None:
+            logger.info("出し先は Bluetooth の機器：開始と同時に中継へ切り替えます")
+            self.pipeline.hold()
+
+    async def _read_earphone_key(self) -> None:
+        """切り替え係が起動したら、切り替えの前に鍵を読む（係とのやり取りは1本なので順に）。"""
+        if self._earphone is None or self._earphone_key is not None:
+            return
+        try:
+            self._earphone_key = await asyncio.to_thread(
+                self._switcher.read_earphone_key, self._earphone
+            )
+        except Exception:  # noqa: BLE001  鍵がない・読めない（DriverError など）
+            logger.warning("イヤホンの鍵を読めませんでした。PC の出力で鳴らします", exc_info=True)
+            self._give_up_relay()
+
+    async def _connect_earphone(self) -> None:
+        address, key, receiver = self._earphone, self._earphone_key, self._receiver
+        if address is None or key is None or receiver is None or self._relay_factory is None:
+            return
+        try:
+            link = await receiver.connect_earphone(address, key, self._on_earphone_lost)
+        except Exception:  # noqa: BLE001  つながらない・受け口がない（EarphoneError など）
+            logger.warning("イヤホンにつなげませんでした。PC の出力で鳴らします", exc_info=True)
+            receiver.forget_earphone(address)
+            self._give_up_relay()
+            return
+        self._relay = self._relay_factory(link, self._on_relay_error)
+        self.pipeline.use_relay(self._relay)
+        logger.info("出し先をイヤホンへの中継にしました")
+
+    def _on_earphone_lost(self, reason: int) -> None:
+        logger.warning("イヤホンが切れました（0x%02X）。PC の出力で鳴らします", reason)
+        self._give_up_relay()
+
+    def _on_relay_error(self, error: Exception) -> None:
+        logger.warning("イヤホンへ送れませんでした（%r）。PC の出力で鳴らします", error)
+        self._give_up_relay()
+
+    def _give_up_relay(self) -> None:
+        """中継をやめて、既定の PC の出力で鳴らす（お知らせは R-3b-2）。"""
+        relay, self._relay = self._relay, None
+        self.pipeline.drop_relay()
+        self.pipeline.release_hold(None)
+        if relay is not None:
+            asyncio.ensure_future(self._finish_relay(relay))
+
+    async def _finish_relay(self, relay: EarphoneRelay) -> None:
+        with contextlib.suppress(Exception):
+            await relay.close()
+        if self._earphone is not None and self._receiver is not None:
+            self._receiver.forget_earphone(self._earphone)
+
+    async def _close_relay(self) -> None:
+        """止めるとき：イヤホンとの接続を切ってから、部品を閉じる（3.5）。"""
+        if self._earphone_task is not None:
+            self._earphone_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._earphone_task
+            self._earphone_task = None
+        relay, self._relay = self._relay, None
+        self.pipeline.drop_relay()
+        if relay is not None:
+            await self._finish_relay(relay)
 
     async def _release_bluetooth(self) -> None:
         """切り替える前：Windows の Bluetooth をオフにして、使っている機器を手放させる（#53）。

@@ -40,6 +40,10 @@ class FakeSwitcher:
         self._do("revert")
         return 3.0
 
+    def read_earphone_key(self, address: str) -> bytes:
+        self._do("key")
+        return KEY
+
     def close(self) -> None:
         self.calls.append("close")
         self.started = False
@@ -59,11 +63,33 @@ class FakeRecord:
         return self.present
 
 
+KEY = bytes(range(16))  # テスト用の鍵（本物ではない）
+EARPHONE = "11:22:33:44:55:66"  # テスト用のアドレス（本物ではない）
+
+
 class FakeReceiver:
     def __init__(self, events: ReceiverEvents, error: Exception | None = None) -> None:
         self.events = events
         self.error = error
         self._stopped = asyncio.Event()
+        self.calls: list[str] = []
+        self.connect_error: Exception | None = None
+        self.connect_gate = asyncio.Event()  # イヤホンへのつなぎを待たせる
+        self.connect_gate.set()
+        self.on_lost: Callable[[int], None] | None = None
+
+    async def connect_earphone(
+        self, address: str, link_key: bytes, on_lost: Callable[[int], None]
+    ) -> object:
+        self.calls.append(f"connect {address}")
+        await self.connect_gate.wait()
+        if self.connect_error is not None:
+            raise self.connect_error
+        self.on_lost = on_lost
+        return "link"
+
+    def forget_earphone(self, address: str) -> None:
+        self.calls.append(f"forget {address}")
 
     async def run(self) -> None:
         await asyncio.sleep(0)
@@ -73,7 +99,32 @@ class FakeReceiver:
         await self._stopped.wait()
 
     def stop(self) -> None:
+        self.calls.append("stop")
         self._stopped.set()
+
+
+class FakeRelay:
+    def __init__(self, link: object, on_error: Callable[[Exception], None]) -> None:
+        self.link = link
+        self.on_error = on_error
+        self.closed = False
+        self.media: list[bytes] = []
+
+    def set_source_format(self, fmt: object, max_bitpool: int) -> None:
+        pass
+
+    def on_media(self, payload: bytes) -> None:
+        self.media.append(payload)
+
+    def reset(self) -> None:
+        pass
+
+    @property
+    def latency_ms(self) -> float | None:
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
 
 
 class FakeRadio:
@@ -104,8 +155,15 @@ class FakeRadio:
 class Env:
     """Session と偽物の部品の組。"""
 
-    def __init__(self, record_exists: bool = False, radio: FakeRadio | None = None) -> None:
+    def __init__(
+        self,
+        record_exists: bool = False,
+        radio: FakeRadio | None = None,
+        bt_outputs: dict[str, str] | None = None,
+    ) -> None:
         self.radio = radio
+        self.relays: list[FakeRelay] = []
+        self.find_error: Exception | None = None
         self.switcher = FakeSwitcher()
         self.record = FakeRecord(record_exists)
         self.firmware_error: Exception | None = None
@@ -128,7 +186,20 @@ class Env:
             listener=self.snapshots.append,
             radio=radio,
             release_wait=0,
+            find_bt_output=self._find if bt_outputs is not None else None,
+            relay_factory=self._relay,
         )
+        self.bt_outputs = bt_outputs or {}
+
+    def _find(self, name: str) -> str | None:
+        if self.find_error is not None:
+            raise self.find_error
+        return self.bt_outputs.get(name)
+
+    def _relay(self, link: object, on_error: Callable[[Exception], None]) -> FakeRelay:
+        r = FakeRelay(link, on_error)
+        self.relays.append(r)
+        return r
 
     def _firmware(self) -> None:
         if self.firmware_error is not None:
@@ -663,3 +734,152 @@ def test_stream_format_goes_to_pipeline() -> None:
     fmt = SbcFormat(48000, 3, 16, 8, 0)
     env.session.on_stream_format(fmt, 53)
     assert env.session.pipeline._source_format == (fmt, 53)
+
+
+# --- Bluetooth の出し先なら、開始と同時に中継へ（06 の 3.5・#58） ---
+
+BT_NAME = "ヘッドホン (テストのイヤホン)"
+
+
+def bt_env() -> Env:
+    env = Env(bt_outputs={BT_NAME: EARPHONE})
+    env.session.output_name = BT_NAME
+    return env
+
+
+def test_bt_output_switches_to_relay_on_start_and_closes_before_revert() -> None:
+    env = bt_env()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        assert s.pipeline.holding  # つながるまでは PC の出力を開かない
+        await settle()
+        assert env.state is State.WAITING
+        r = env.receivers[0]
+        assert r.calls == [f"connect {EARPHONE}"]  # 待ち受けになったらすぐつなぐ
+        assert s.pipeline.relay is env.relays[0]
+        assert not s.pipeline.holding
+        s.on_connected("Switch 2")
+        s.on_stream_opened()
+        s.on_media(b"\x01")
+        assert env.relays[0].media == [b"\x01"]
+        await s.stop()
+        # イヤホンを切ってから部品を閉じ、戻す
+        assert env.relays[0].closed
+        assert r.calls[-2:] == [f"forget {EARPHONE}", "stop"]
+
+    run(flow)
+    assert env.switcher.calls == ["start", "key", "switch", "revert"]  # 鍵は切り替えの前
+    assert env.state is State.STOPPED
+
+
+def test_pc_output_does_not_read_key_or_relay() -> None:
+    env = Env(bt_outputs={BT_NAME: EARPHONE})
+    env.session.output_name = "スピーカー"
+    run(lambda: start_and_stop(env))
+    assert "key" not in env.switcher.calls
+    assert env.relays == []
+    assert env.receivers[0].calls == ["stop"]
+
+
+@pytest.mark.parametrize("name", ["", BT_NAME])
+def test_without_name_or_finder_nothing_is_planned(name: str) -> None:
+    """出し先の名前がない・調べる部品がない：中継しない。"""
+    env = Env()  # find_bt_output なし
+    env.session.output_name = name
+    run(lambda: start_and_stop(env))
+    assert "key" not in env.switcher.calls
+
+
+def test_find_error_keeps_pc_output() -> None:
+    env = bt_env()
+    env.find_error = OSError("調べられない")
+    run(lambda: start_and_stop(env))
+    assert "key" not in env.switcher.calls
+    assert not env.session.pipeline.holding
+
+
+def test_key_error_gives_up_relay_but_switches() -> None:
+    env = bt_env()
+    env.switcher.errors["key"] = Failure.EARPHONE_NO_KEY
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        assert env.state is State.WAITING  # 失敗の状態にはしない
+        assert not env.session.pipeline.holding
+        assert env.session.pipeline.device is None  # 既定の PC の出力で鳴らす
+        assert env.receivers[0].calls == []  # つながない
+        await env.session.stop()
+
+    run(flow)
+
+
+def test_connect_error_gives_up_and_forgets_key() -> None:
+    env = bt_env()
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+
+    # 受け取りの部品は start の中で作られるので、作る前に失敗を仕込む
+    orig = env._receiver
+
+    def make(events: ReceiverEvents) -> FakeReceiver:
+        r = orig(events)
+        r.connect_error = OSError("応えない")
+        return r
+
+    env.session._receiver_factory = make
+    run(flow)
+    r = env.receivers[0]
+    assert r.calls == [f"connect {EARPHONE}", f"forget {EARPHONE}"]
+    assert env.relays == []
+    assert not env.session.pipeline.holding
+
+
+@pytest.mark.parametrize("how", ["lost", "send_error"])
+def test_earphone_lost_or_send_error_falls_back_to_pc(how: str) -> None:
+    env = bt_env()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        r, relay = env.receivers[0], env.relays[0]
+        if how == "lost":
+            assert r.on_lost is not None
+            r.on_lost(0x08)
+        else:
+            relay.on_error(OSError("送れない"))
+        await settle()
+        assert s.pipeline.relay is None
+        assert not s.pipeline.holding
+        assert relay.closed
+        assert r.calls[-1] == f"forget {EARPHONE}"
+        await s.stop()
+
+    run(flow)
+    assert env.state is State.STOPPED
+
+
+def test_stop_while_connecting_cancels() -> None:
+    env = bt_env()
+
+    async def flow() -> None:
+        orig = env._receiver
+
+        def make(events: ReceiverEvents) -> FakeReceiver:
+            r = orig(events)
+            r.connect_gate.clear()  # つなぎが終わらない
+            return r
+
+        env.session._receiver_factory = make
+        await env.session.start()
+        await settle()
+        await env.session.stop()
+
+    run(flow)
+    assert env.relays == []
+    assert env.state is State.STOPPED

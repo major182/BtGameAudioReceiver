@@ -3,19 +3,24 @@
 部品の組み合わせ方をここに集め、画面には組み立ての手順を書かない（CLAUDE.md 3章）。
 """
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 from bt_game_audio_receiver.app.pipeline import AudioPipeline
+from bt_game_audio_receiver.app.relay import EarphoneRelay, Link
 from bt_game_audio_receiver.app.session import Listener, Session
 from bt_game_audio_receiver.core.audio import JitterBuffer
 from bt_game_audio_receiver.platform.audio.output import AudioOutput
 from bt_game_audio_receiver.platform.audio.sbc import SbcDecoder
+from bt_game_audio_receiver.platform.audio.sbc_encoder import SbcEncoder
 from bt_game_audio_receiver.platform.bluetooth.firmware import prepare_firmware
 from bt_game_audio_receiver.platform.bluetooth.receiver import (
     GameAudioReceiver,
     ReceiverConfig,
     ReceiverEvents,
 )
+from bt_game_audio_receiver.platform.driver.bt_outputs import find_bluetooth_output
 from bt_game_audio_receiver.platform.driver.bt_radio import WinRadio
 from bt_game_audio_receiver.platform.driver.client import DriverSwitcher
 from bt_game_audio_receiver.platform.store import paths
@@ -44,6 +49,10 @@ def build_session(
     def make_receiver(events: ReceiverEvents) -> GameAudioReceiver:
         return GameAudioReceiver(config, events)
 
+    def make_relay(link: object, on_error: Callable[[Exception], None]) -> EarphoneRelay:
+        # link は受け取りの部品がつないだ EarphoneLink（Session は中身を知らずに渡すだけ）
+        return EarphoneRelay(cast(Link, link), SbcDecoder, SbcEncoder, on_error)
+
     def make_output(buffer: JitterBuffer, rate: int, device: int | None) -> AudioOutput:
         return AudioOutput(buffer, rate, device)
 
@@ -55,4 +64,6 @@ def build_session(
         pipeline=AudioPipeline(SbcDecoder, make_output, output_device),
         listener=listener,
         radio=WinRadio(),
+        find_bt_output=find_bluetooth_output,
+        relay_factory=make_relay,
     )
