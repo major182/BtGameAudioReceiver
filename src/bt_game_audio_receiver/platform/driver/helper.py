@@ -17,6 +17,10 @@ from bt_game_audio_receiver.core.failures import Failure
 from bt_game_audio_receiver.platform.driver.windows_bt import EarphoneKeyNotFound
 
 
+class DeviceInUse(Exception):
+    """Windows が部品を使っていて、切り替えが終わらない（setupapi の DeviceInUseError）。"""
+
+
 class DeviceNotFound(Exception):
     """部品が見つからない（SetupApiDriver の DeviceNotFoundError を、この層の言葉に直したもの）。"""
 
@@ -80,17 +84,24 @@ class Helper:
             seconds = _timed(self.backend.switch_to_winusb)
         except DeviceNotFound:
             return ("error", Failure.NO_DEVICE.name)
+        except DeviceInUse:
+            # 中途半端に WinUSB が入っているので、戻してから知らせる
+            self._revert_after_failure()
+            return ("error", Failure.BT_IN_USE.name)
         except OSError:
             # 部品の種類を書き換えた後で失敗すると、種類が残る。戻しと同じ手順で元に戻す
             # （06 の 3.1「切り替えの途中で失敗したとき」）。戻しも失敗したら、本体の
             # 「切り替えたまま」の記録が残るので、次の起動で戻す
-            try:
-                self.backend.revert()
-            except OSError:
-                self.switched = True
+            self._revert_after_failure()
             return ("error", Failure.SWITCH_FAILED.name)
         self.switched = True
         return ("ok", seconds)
+
+    def _revert_after_failure(self) -> None:
+        try:
+            self.backend.revert()
+        except OSError:
+            self.switched = True
 
     def _revert(self) -> Reply:
         try:
@@ -131,6 +142,7 @@ def main(argv: list[str]) -> int:
     address, authkey_hex = argv
     # 本番の部品は、ここで初めて読む（Windows 以外・テストでは読まない）
     from bt_game_audio_receiver.platform.driver.setupapi import (  # noqa: PLC0415
+        DeviceInUseError,
         DeviceNotFoundError,
         SetupApiDriver,
     )
@@ -150,6 +162,8 @@ def main(argv: list[str]) -> int:
                 real.switch_to_winusb()
             except DeviceNotFoundError as e:
                 raise DeviceNotFound from e
+            except DeviceInUseError as e:
+                raise DeviceInUse from e
 
         def revert(self) -> None:
             real.revert()

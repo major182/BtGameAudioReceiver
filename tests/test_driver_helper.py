@@ -6,7 +6,12 @@ from multiprocessing import Pipe
 import pytest
 
 from bt_game_audio_receiver.core.failures import Failure
-from bt_game_audio_receiver.platform.driver.helper import DeviceNotFound, Helper, serve
+from bt_game_audio_receiver.platform.driver.helper import (
+    DeviceInUse,
+    DeviceNotFound,
+    Helper,
+    serve,
+)
 from bt_game_audio_receiver.platform.driver.windows_bt import EarphoneKeyNotFound
 
 KEY = bytes(range(16))  # テスト用の鍵（本物ではない）
@@ -67,6 +72,19 @@ def test_switch_no_device() -> None:
     h = Helper(FakeBackend(switch_error=DeviceNotFound()))
     assert h.handle("switch") == ("error", "NO_DEVICE")
     assert not h.switched
+
+
+@pytest.mark.parametrize("revert_error", [None, OSError()])
+def test_switch_in_use_reverts_and_reports(revert_error: Exception | None) -> None:
+    """Windows が部品を使っていて切り替えが終わらない（#53）：戻してから BT_IN_USE を返す。
+
+    戻しも失敗したら、切り替えたままとして覚える（終わるときにもう一度戻す）。
+    """
+    backend = FakeBackend(switch_error=DeviceInUse(), revert_error=revert_error)
+    h = Helper(backend)
+    assert h.handle("switch") == ("error", "BT_IN_USE")
+    assert backend.calls == ["switch", "revert"]
+    assert h.switched is (revert_error is not None)
 
 
 def test_switch_failure_reverts() -> None:

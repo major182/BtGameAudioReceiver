@@ -10,6 +10,7 @@ Bluetooth の部品は asyncio で動くので、この Session も asyncio の�
 
 import asyncio
 import contextlib
+import logging
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
@@ -34,6 +35,14 @@ class Switcher(Protocol):
     def revert(self) -> float: ...
 
     def close(self) -> None: ...
+
+
+class Radio(Protocol):
+    """Windows の Bluetooth のオン・オフ（3.1・#53）。"""
+
+    async def is_on(self) -> bool | None: ...
+
+    async def set_on(self, on: bool) -> bool: ...
 
 
 class Record(Protocol):
@@ -67,6 +76,8 @@ Listener = Callable[[Snapshot], None]
 
 _RUNNING = {State.WAITING, State.CONNECTING, State.PLAYING}
 
+logger = logging.getLogger(__name__)
+
 
 class Session:
     def __init__(
@@ -77,8 +88,15 @@ class Session:
         receiver_factory: ReceiverFactory,
         pipeline: AudioPipeline,
         listener: Listener,
+        radio: Radio | None = None,
+        release_wait: float = 1.0,
     ) -> None:
         self.machine = StateMachine()
+        self._radio = radio
+        # オフにした後、Windows がスピーカーなどを切り、音のエンジンが部品を手放すまでの待ち
+        self._release_wait = release_wait
+        # 開始の前の Bluetooth の状態。戻した後にこの状態へ戻す（None：戻すものがない）
+        self._radio_before: bool | None = None
         self._switcher = switcher
         self._record = record
         self._prepare_firmware = prepare_firmware
@@ -127,6 +145,9 @@ class Session:
             await self._revert()
         if self.machine.state is not State.SWITCHING:
             self._switcher.close()
+            # 切り替えに失敗して（係が戻して）終わったときも、Bluetooth を元に戻す
+            if not self.machine.driver_switched:
+                await self._restore_bluetooth()
 
     async def change_output(self, device: int | None) -> None:
         """出し先を替える（F-AU-03）。接続とため込みはそのまま。音の流れと同じスレッドで行う。"""
@@ -207,6 +228,7 @@ class Session:
     async def _switch_then_open(self) -> None:
         try:
             await self._ensure_switcher()
+            await self._release_bluetooth()
             # 切り替えの途中で落ちても次の起動で戻せるよう、先に記録を書く
             self._record.mark()
             await asyncio.to_thread(self._switcher.switch)
@@ -262,7 +284,40 @@ class Session:
         except Exception:  # noqa: BLE001  DriverError も、記録を消せないなど想定外も、戻せないとして扱う
             self._fail(Failure.REVERT_FAILED)
             return
+        await self._restore_bluetooth()
         self._event(Event.REVERT_OK)
+
+    async def _release_bluetooth(self) -> None:
+        """切り替える前：Windows の Bluetooth をオフにして、使っている機器を手放させる（#53）。
+
+        Windows がスピーカーなどで Bluetooth を使ったまま切り替えると、音のエンジンが
+        部品の取り外しを止め、WinUSB で部品を開けない。オフにできなくても先へ進む
+        （そのときは、係が「Windows が使っている」と見分けて知らせる）。
+        """
+        if self._radio is None:
+            return
+        try:
+            on = await self._radio.is_on()
+            if self._radio_before is None:  # 「もう一度」では、最初の状態を覚えたままにする
+                self._radio_before = on
+            if on and await self._radio.set_on(False):
+                await asyncio.sleep(self._release_wait)
+        except Exception:  # noqa: BLE001  無線の API が使えない PC など。切り替えは続ける
+            logger.warning("Bluetooth をオフにできませんでした", exc_info=True)
+
+    async def _restore_bluetooth(self) -> None:
+        """戻した後：開始の前の状態へ戻す。
+
+        Windows に戻すと Bluetooth は自動でオンになるので、元がオフの人はオフに戻す。
+        """
+        before, self._radio_before = self._radio_before, None
+        if self._radio is None or before is None:
+            return
+        try:
+            if not await self._radio.set_on(before):
+                logger.warning("Bluetooth を元の状態に戻せませんでした")
+        except Exception:  # noqa: BLE001  戻せなくても、Windows の設定から直せる
+            logger.warning("Bluetooth を元の状態に戻せませんでした", exc_info=True)
 
 
 class SessionThread:
