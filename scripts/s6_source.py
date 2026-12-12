@@ -9,6 +9,8 @@
 
 使い方（管理者）：python -X utf8 scripts/s6_source.py <イヤホンの名前の一部> <記録のファイル> [秒] [--reverse]
 --reverse は、鍵のバイトの並びを逆にして試す（Windows の並びが HCI と逆だったときのため）。
+--clicks は、正弦波の代わりに1秒ごとの「ピッ」を送り、同時に PC の既定のスピーカーからも鳴らす。
+  --ref N で比べる相手の出力機器の番号を指定する。スピーカーとイヤホンの「ピッ」のずれで、イヤホンの遅れを耳で比べる（Issue #44）。
 """
 
 import asyncio
@@ -53,6 +55,16 @@ from bt_game_audio_receiver.platform.store.paths import app_dir, firmware_dir
 BTHPORT = r"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters"
 RATE = 48000
 LOG: Path
+CLICKS = "--clicks" in sys.argv
+
+
+def click_pcm(seconds: float, rate: int) -> np.ndarray:
+    """1秒ごとに 30 ms の「ピッ」（1 kHz）。左右とも同じ。形は (サンプル数, 2) の小数。"""
+    n = int(seconds * rate)
+    t = np.arange(n) / rate
+    on = (t % 1.0) < 0.03
+    x = (0.3 * np.sin(2 * math.pi * 1000 * t) * on).astype(np.float32)
+    return np.stack([x, x], axis=1)
 
 
 def log(msg: str) -> None:
@@ -144,9 +156,13 @@ def tone_sbc(seconds: float, rate: int, bit_rate: int) -> bytes:
     n = int(seconds * rate)
     t = np.arange(n) / rate
     fade = np.minimum(1.0, np.minimum(t, seconds - t) / 0.05)  # 始まりと終わりのプツッを防ぐ
-    left = 0.2 * np.sin(2 * math.pi * 440 * t) * fade
-    right = 0.2 * np.sin(2 * math.pi * 660 * t) * fade
-    data = (np.stack([left, right], axis=1) * 32767).astype(np.int16).reshape(1, -1)
+    if CLICKS:
+        pcm = click_pcm(seconds, rate)
+    else:
+        left = 0.2 * np.sin(2 * math.pi * 440 * t) * fade
+        right = 0.2 * np.sin(2 * math.pi * 660 * t) * fade
+        pcm = np.stack([left, right], axis=1)
+    data = (pcm * 32767).astype(np.int16).reshape(1, -1)
     enc = av.CodecContext.create("sbc", "w")
     enc.sample_rate = rate
     enc.layout = "stereo"
@@ -292,6 +308,13 @@ async def play(addr12: str, key: bytes, seconds: float) -> None:
         local = protocol.add_source(caps, pump)
         stream = await protocol.create_stream(local, remote)
         await stream.start()
+        if CLICKS:
+            import sounddevice as sd  # noqa: PLC0415  クリックの比較のときだけ使う
+
+            # 比べる相手の機器（--ref N。省くと既定の出力機器）からも同時に鳴らす
+            ref = int(sys.argv[sys.argv.index("--ref") + 1]) if "--ref" in sys.argv else None
+            sd.play(click_pcm(seconds, 48000), 48000, device=ref)
+            log("[音] スピーカーからも同じ「ピッ」を鳴らし始めた")
         log(f"[音] 送り始めた（{seconds:.0f} 秒。左 440 Hz・右 660 Hz）")
         await pump.wait_for_completion()
         log("[音] 送り終えた")
@@ -302,7 +325,7 @@ async def play(addr12: str, key: bytes, seconds: float) -> None:
 def main() -> None:
     global LOG
     name_part, LOG = sys.argv[1], Path(sys.argv[2])
-    args = [a for a in sys.argv[3:] if not a.startswith("--")]
+    args = [a for i, a in enumerate(sys.argv[3:], 3) if not a.startswith("--") and sys.argv[i - 1] != "--ref"]
     seconds = float(args[0]) if args else 15.0
     reverse = "--reverse" in sys.argv
     LOG.write_text("", encoding="utf-8")
