@@ -3,6 +3,9 @@
 Bumble の見本のアプリ（speaker）が中で使う部品（A2DP・AVDTP）を直接使う。試作 S-5 で、
 この組み合わせで Switch 2 と1回でつながることを確かめた。
 
+イヤホンへの中継（3.5）のため、同じ部品でイヤホンへもつなぐ（connect_earphone）。
+イヤホンとの接続は、ゲーム機の出来事として知らせない。
+
 起きたこと（つながった・音の通り道が開いた・切れた）は ReceiverEvents で知らせるだけにし、
 状態の判断は core の StateMachine に任せる。部品と相手が要るので、実機で確かめる（03 の IT）。
 """
@@ -10,7 +13,7 @@ Bumble の見本のアプリ（speaker）が中で使う部品（A2DP・AVDTP）
 import asyncio
 import logging
 import os
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -19,6 +22,7 @@ from bumble.a2dp import (
     A2DP_SBC_CODEC_TYPE,
     SbcMediaCodecInformation,
     make_audio_sink_service_sdp_records,
+    make_audio_source_service_sdp_records,
 )
 from bumble.avdtp import AVDTP_AUDIO_MEDIA_TYPE, Listener, MediaCodecCapabilities
 from bumble.device import Connection, Device, DeviceConfiguration
@@ -26,6 +30,15 @@ from bumble.keys import JsonKeyStore
 from bumble.pairing import PairingConfig
 from bumble.rtp import MediaPacket
 from bumble.transport import open_transport
+
+from bt_game_audio_receiver.core.relay import SbcFormat
+from bt_game_audio_receiver.platform.bluetooth.earphone import (
+    EarphoneError,
+    EarphoneLink,
+    bumble_address,
+)
+from bt_game_audio_receiver.platform.bluetooth.keys import CombinedKeyStore
+from bt_game_audio_receiver.platform.bluetooth.sbc_info import format_from_info
 
 # 開発の PC の部品（Realtek RTL8822C）
 TRANSPORT = "usb:0BDA:B00C"
@@ -45,6 +58,8 @@ class ReceiverEvents(Protocol):
     def on_peer_name(self, peer_name: str) -> None: ...
 
     def on_stream_opened(self) -> None: ...
+
+    def on_stream_format(self, fmt: SbcFormat, max_bitpool: int) -> None: ...
 
     def on_media(self, payload: bytes) -> None: ...
 
@@ -93,6 +108,10 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
         self._stop = asyncio.Event()
         # 走らせたタスクを持っておく。asyncio は弱い参照しか持たず、途中で回収されることがあるため
         self._tasks: set[asyncio.Task[None]] = set()
+        self._keys: CombinedKeyStore | None = None
+        self._earphones: set[str] = (
+            set()
+        )  # つないでいる・つなごうとしているイヤホン（Bumble の表記）
 
     async def run(self) -> None:
         """部品を開いて待ち受ける。stop() が呼ばれるか、部品が切れるまで戻らない。"""
@@ -106,12 +125,16 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
             device = Device.from_config_with_hci(cfg, hci_source, hci_sink)
             self._device = device
             # 鍵はツールのフォルダーに保存する（Bumble の既定の場所に置かない。06 の 3.4）
-            device.keystore = JsonKeyStore(filename=str(self.config.keys_file))
+            # イヤホンの鍵はメモリーだけに置く（NF-SC-03）
+            self._keys = CombinedKeyStore(JsonKeyStore(filename=str(self.config.keys_file)))
+            device.keystore = self._keys
             # 機能の一覧（SDP）は {記録の番号: 記録} の形で渡す。
             # Bumble 0.0.236 のこの関数は型の注釈がないため、行だけ検査を外す
-            handle = 0x00010001
+            # ゲーム機には「受け手」、イヤホンには「送り手」として見えるよう、両方を出す（3.5）
+            sink_handle, source_handle = 0x00010001, 0x00010002
             device.sdp_service_records = {
-                handle: make_audio_sink_service_sdp_records(handle)  # type: ignore[no-untyped-call]
+                sink_handle: make_audio_sink_service_sdp_records(sink_handle),  # type: ignore[no-untyped-call]
+                source_handle: make_audio_source_service_sdp_records(source_handle),  # type: ignore[no-untyped-call]
             }
             # ゲーム機には画面での確認の手段がないので、確認なしのペアリングを受ける
             device.pairing_config_factory = lambda _c: PairingConfig(mitm=False)
@@ -138,7 +161,34 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
         await self._device.set_discoverable(True)
         await self._device.set_connectable(True)
 
+    async def connect_earphone(
+        self, address: str, link_key: bytes, on_lost: Callable[[int], None]
+    ) -> EarphoneLink:
+        """イヤホンへつなぐ（3.5）。鍵はメモリーだけに置き、つなげなければ消す。"""
+        if self._device is None or self._keys is None:
+            raise EarphoneError("部品が開いていない")
+        name = str(bumble_address(address))
+        self._earphones.add(name)
+        self._keys.add_memory_key(name, link_key)
+        try:
+            return await EarphoneLink.connect(self._device, address, on_lost)
+        except BaseException:
+            self.forget_earphone(address)
+            raise
+
+    def forget_earphone(self, address: str) -> None:
+        """イヤホンを切った後：鍵をメモリーから消す。"""
+        name = str(bumble_address(address))
+        self._earphones.discard(name)
+        if self._keys is not None:
+            self._keys.remove_memory_key(name)
+
+    def _is_earphone(self, connection: Connection) -> bool:
+        return str(connection.peer_address) in self._earphones
+
     def _on_connection(self, connection: Connection) -> None:
+        if self._is_earphone(connection):
+            return  # イヤホンとの接続は EarphoneLink が扱う
         connection.on("disconnection", self._on_disconnection)
         # 調べるときのために残す（アドレスは記録の設定で伏せる。C-06）
         logger.info("ゲーム機がつないできました：%s", connection.peer_address)
@@ -173,10 +223,27 @@ class GameAudioReceiver:  # pragma: no cover  部品と相手が要るので、�
             logger.error("裏の処理に失敗しました：%r", task.exception())
 
     def _on_avdtp_connection(self, protocol: object) -> None:
+        peer = protocol.l2cap_channel.connection  # type: ignore[attr-defined]
+        if self._is_earphone(peer):
+            return  # イヤホンが向こうから開いてきた通り道は使わない（こちらから開く）
         sink = protocol.add_sink(sbc_capabilities())  # type: ignore[attr-defined]
         logger.info("音の通り道（AVDTP）がつながりました")
-        sink.on("start", self.events.on_stream_opened)
+        sink.on("start", lambda: self._on_stream_start(sink))
         sink.on("rtp_packet", self._on_rtp_packet)
+
+    def _on_stream_start(self, sink: object) -> None:
+        # ゲーム機と決めた形式を知らせる（イヤホンへそのまま送れるかの判断に使う。3.5）
+        for cap in sink.configuration:  # type: ignore[attr-defined]
+            info = getattr(cap, "media_codec_information", None)
+            if isinstance(info, SbcMediaCodecInformation):
+                try:
+                    fmt, max_bitpool = format_from_info(info)
+                except ValueError:
+                    break
+                logger.info("ゲーム機の音の形式：%s・bitpool の上限 %d", fmt, max_bitpool)
+                self.events.on_stream_format(fmt, max_bitpool)
+                break
+        self.events.on_stream_opened()
 
     def _on_rtp_packet(self, packet: MediaPacket) -> None:
         self.events.on_media(bytes(packet.payload))

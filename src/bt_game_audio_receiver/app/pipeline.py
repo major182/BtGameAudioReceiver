@@ -1,13 +1,15 @@
-"""音の流れ（06 の 3.2）：SBC を戻す → ため込み → 出力。
+"""音の流れ（06 の 3.2・3.5）：SBC を戻す → ため込み → 出力。
 
 最初の音で形式（速さ・左右の数）が分かってから、ため込みと出力を作る。
 接続が切れたら出力を閉じ、ためた音を捨てる。
+出し先がイヤホンのときは、受けた塊をそのまま中継の部品（Relay）に渡す。
 """
 
 from collections.abc import Callable
 from typing import Protocol
 
 from bt_game_audio_receiver.core.audio import FloatFrames, JitterBuffer, frames_for
+from bt_game_audio_receiver.core.relay import SbcFormat
 
 # 鳴らし始める前にためる秒（06 の 3.2 の初期値。実機で途切れ 0 回を確かめた値）
 PREBUFFER_SECONDS = 0.05
@@ -30,6 +32,19 @@ class Output(Protocol):
     def change_device(self, device: int | None) -> None: ...
 
 
+class Relay(Protocol):
+    """イヤホンへの中継（本番は app.relay.EarphoneRelay）。"""
+
+    def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None: ...
+
+    def on_media(self, payload: bytes) -> None: ...
+
+    def reset(self) -> None: ...
+
+    @property
+    def latency_ms(self) -> float | None: ...
+
+
 # (ため込み, 速さ, 出し先) → 出力。テストでは差し替える
 OutputFactory = Callable[[JitterBuffer, int, int | None], Output]
 DecoderFactory = Callable[[], Decoder]
@@ -48,9 +63,32 @@ class AudioPipeline:
         self._decoder = decoder_factory()
         self.buffer: JitterBuffer | None = None
         self.output: Output | None = None
+        self.relay: Relay | None = None
+        self._source_format: tuple[SbcFormat, int] | None = None
+
+    def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
+        """ゲーム機と決めた形式を覚え、中継していれば伝える。"""
+        self._source_format = (fmt, max_bitpool)
+        if self.relay is not None:
+            self.relay.set_source_format(fmt, max_bitpool)
+
+    def use_relay(self, relay: Relay) -> None:
+        """出し先をイヤホンにする：PC の出力を閉じ、次の音から中継に渡す（F-AU-03）。"""
+        self._close_output()
+        self.relay = relay
+        if self._source_format is not None:
+            relay.set_source_format(*self._source_format)
+
+    def drop_relay(self) -> Relay | None:
+        """出し先を PC に戻す：中継をやめる。中継の部品を返す（閉じるのは呼んだ側）。"""
+        relay, self.relay = self.relay, None
+        return relay
 
     def on_media(self, payload: bytes) -> None:
-        """受けた塊を戻してためる。最初の音で出力を開く。"""
+        """受けた塊を戻してためる。最初の音で出力を開く。イヤホンなら中継に渡す。"""
+        if self.relay is not None:
+            self.relay.on_media(payload)
+            return
         for frames in self._decoder.decode_media_payload(payload):
             if self.buffer is None:
                 rate = self._decoder.sample_rate or 48000
@@ -61,6 +99,12 @@ class AudioPipeline:
 
     def reset(self) -> None:
         """接続が切れた・止めるとき：出力を閉じ、ためた音を捨てる。次の音でまた作り直す。"""
+        if self.relay is not None:
+            self.relay.reset()
+        self._source_format = None  # 次の相手とは形式を決め直す
+        self._close_output()
+
+    def _close_output(self) -> None:
         if self.output is not None:
             self.output.stop()
         self.output = None
@@ -80,7 +124,12 @@ class AudioPipeline:
 
     @property
     def latency_ms(self) -> float | None:
-        """いまの遅れの目安（ため込み＋出力機器、ミリ秒）。鳴っていなければ None。"""
+        """いまの遅れの目安（ため込み＋出力機器、ミリ秒）。鳴っていなければ None。
+
+        イヤホンのときは、ツールの中の送り待ちだけ（イヤホン自身の遅れは分からない）。
+        """
+        if self.relay is not None:
+            return self.relay.latency_ms
         if self.buffer is None or self.output is None:
             return None
         rate = self._decoder.sample_rate or 48000
