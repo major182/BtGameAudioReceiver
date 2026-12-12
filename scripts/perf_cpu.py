@@ -3,7 +3,7 @@
 本体には手を入れず、外からプロセスの CPU 時間を読む。ツールは別に起動しておく
 （uv run python -m bt_game_audio_receiver）。管理者で動く切り替え係も、あれば合わせて数える。
 
-使い方：uv run --with psutil python -X utf8 scripts/perf_cpu.py [秒（既定 60）] [間隔（既定 5）]
+使い方：uv run --with psutil==7.2.2 python -X utf8 scripts/perf_cpu.py [秒（既定 60）] [間隔（既定 5）]
 
 使用率は「PC 全体に対する割合」（タスク マネージャーの「詳細」と同じ。論理プロセッサーの数で割る）。
 """
