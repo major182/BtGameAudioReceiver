@@ -121,7 +121,10 @@ class DriverSwitcher:
         try:
             self._conn.send(command)
             if not self._conn.poll(timeout):
-                # 係が返事をしない（PnP が詰まったなど）。この係にはもう頼めないので手放す
+                # 係が返事をしない（PnP が詰まったなど）。この係にはもう頼めないので閉じて手放す。
+                # 閉じると係はつながりが切れたと分かり、動けるようになれば戻してから終わる
+                with contextlib.suppress(OSError):
+                    self._conn.close()
                 self._conn = None
                 raise DriverError(fallback)
             reply = self._conn.recv()

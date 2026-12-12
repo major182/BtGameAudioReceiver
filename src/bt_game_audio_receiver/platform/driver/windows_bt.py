@@ -7,6 +7,7 @@
 レジストリの読み方は Registry として差し替えられるようにし、単体テストでは偽物を使う。
 """
 
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -16,6 +17,7 @@ BTHPORT = r"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters"
 DEVICES = BTHPORT + r"\Devices"
 KEYS = BTHPORT + r"\Keys"
 LINK_KEY_BYTES = 16
+_ADDRESS = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
 
 
 class Registry(Protocol):
@@ -72,7 +74,12 @@ def list_earphones(reg: Registry) -> list[Earphone]:
 
 
 def read_link_key(reg: Registry, address: str) -> bytes:
-    """イヤホンの鍵（16 バイト）を読む。部品（アダプター）ごとのキーの下を順に探す。"""
+    """イヤホンの鍵（16 バイト）を読む。部品（アダプター）ごとのキーの下を順に探す。
+
+    管理者の権限の係が、本体から来たアドレスで呼ぶので、形（AA:BB:CC:DD:EE:FF）を先に確かめる。
+    """
+    if not _ADDRESS.fullmatch(address):
+        raise EarphoneKeyNotFound
     addr12 = to_addr12(address)
     for adapter in reg.subkeys(KEYS):
         key = reg.value(KEYS + "\\" + adapter, addr12)

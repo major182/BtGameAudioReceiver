@@ -73,6 +73,17 @@ def test_read_link_key_searches_adapters() -> None:
     assert read_link_key(reg, "A1:B2:C3:D4:E5:F6") == KEY
 
 
+@pytest.mark.parametrize(
+    "address",
+    ["", "A1B2C3D4E5F6", "A1:B2:C3:D4:E5", "A1:B2:C3:D4:E5:F6:00", "G1:B2:C3:D4:E5:F6", "..\\x"],
+)
+def test_read_link_key_rejects_malformed_address(address: str) -> None:
+    """形の違うアドレスでは、レジストリを探さずに断る。"""
+    reg = FakeRegistry({KEYS + "\\adapter1": {"a1b2c3d4e5f6": KEY}})
+    with pytest.raises(EarphoneKeyNotFound):
+        read_link_key(reg, address)
+
+
 @pytest.mark.parametrize("stored", [None, KEY[:15], KEY + b"\0", "文字列"])
 def test_read_link_key_missing_or_malformed(stored: object) -> None:
     values = {} if stored is None else {"a1b2c3d4e5f6": stored}

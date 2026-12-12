@@ -191,6 +191,10 @@ class SilentConn(OddReplyConn):
 
     def __init__(self) -> None:
         self.waited: list[float] = []
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
     def poll(self, timeout: float) -> bool:
         self.waited.append(timeout)
@@ -219,6 +223,7 @@ def test_no_reply_within_timeout(call, timeout: float, failure: Failure) -> None
         call(sw)
     assert e.value.failure is failure
     assert conn.waited == [timeout]
+    assert conn.closed  # 閉じれば、係はつながりが切れたと分かって戻す
     assert not sw.started
 
 
