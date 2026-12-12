@@ -165,8 +165,11 @@ class MainWindow(QWidget):
         shown = bool(view.what) and not view.is_error
         self.notice.setText(f"{view.what}\n{view.next_step}" if shown else "")
         self.notice.setVisible(shown)
-        if shown and not self._notice_shown:
-            self.reload_outputs()  # Session が一覧を読み直したので、番号を合わせる
+        if shown != self._notice_shown:
+            if shown:
+                self.reload_outputs()  # Session が一覧を読み直したので、番号を合わせる
+            # 折り返した行の分だけ窓の高さを合わせる（合わせないと 2 行目が切れる。実機）
+            self.adjustSize()
         self._notice_shown = shown
         self.start_button.setEnabled(view.start_enabled)
         self.stop_button.setEnabled(view.stop_enabled)

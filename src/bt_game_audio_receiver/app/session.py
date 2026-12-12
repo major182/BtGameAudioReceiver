@@ -21,6 +21,7 @@ from bt_game_audio_receiver.app.pipeline import AudioPipeline, Relay
 from bt_game_audio_receiver.core.failures import Failure, RelayNotice
 from bt_game_audio_receiver.core.relay import SbcFormat
 from bt_game_audio_receiver.core.state import Event, State, StateMachine
+from bt_game_audio_receiver.platform.bluetooth.earphone import EarphoneNotAnswering
 from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
 from bt_game_audio_receiver.platform.driver.client import DriverError
 
@@ -115,6 +116,7 @@ class Session:
         find_bt_output: FindBluetoothOutput | None = None,
         relay_factory: RelayFactory | None = None,
         refresh_outputs: Callable[[], None] | None = None,
+        earphone_retry_limit: float = 20.0,
     ) -> None:
         self.machine = StateMachine()
         self._radio = radio
@@ -134,6 +136,8 @@ class Session:
         # 出し先の一覧を読み直す。Bluetooth をオフにすると出し先が変わるので、中継をやめて
         # PC の出力を開く前に呼ぶ（古い一覧の既定は、消えたイヤホンを指していることがある）
         self._refresh_outputs = refresh_outputs
+        # イヤホンが呼びかけに応えないとき、呼びかけ直す時間の上限（秒）。1回の呼びかけは約 5 秒
+        self._earphone_retry_limit = earphone_retry_limit
         self.notice: RelayNotice | None = None
         self._switcher = switcher
         self._record = record
@@ -384,8 +388,19 @@ class Session:
         address, key, receiver = self._earphone, self._earphone_key, self._receiver
         if address is None or key is None or receiver is None or self._relay_factory is None:
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._earphone_retry_limit
         try:
-            link = await receiver.connect_earphone(address, key, self._on_earphone_lost)
+            while True:
+                try:
+                    link = await receiver.connect_earphone(address, key, self._on_earphone_lost)
+                    break
+                except EarphoneNotAnswering:
+                    # 切り替えの直後は、イヤホンが前のつながりの切れに気づかず応えないことがある
+                    if loop.time() >= deadline:
+                        raise
+                    logger.info("イヤホンが応えません。呼びかけ直します")
+                    await asyncio.sleep(0)  # 止める処理（取り消し）を受け付ける
         except Exception:  # noqa: BLE001  つながらない・受け口がない（EarphoneError など）
             logger.warning("イヤホンにつなげませんでした。PC の出力で鳴らします", exc_info=True)
             receiver.forget_earphone(address)
@@ -406,7 +421,13 @@ class Session:
     def _give_up_relay(self, notice: RelayNotice) -> None:
         """中継をやめて、既定の PC の出力で鳴らし、理由を画面に出す（失敗にしない。#59）。"""
         if self.notice is not None:
-            return  # もうやめている（切れた知らせと送れない知らせが続けて来ることがある）
+            # もうやめている。ただし、イヤホンをケースに入れると、先に音の通り道が閉じて
+            # 「送れない」が来て、約 0.1 秒後に「切れた」が来る（実機）。本当の理由は「切れた」
+            # なので、そのときだけ書き換える
+            if notice is RelayNotice.LOST and self.notice is RelayNotice.SEND_FAILED:
+                self.notice = notice
+                self._notify()
+            return
         relay, self._relay = self._relay, None
         self.pipeline.drop_relay()
         if self._refresh_outputs is not None:

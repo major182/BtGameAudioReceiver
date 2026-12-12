@@ -198,9 +198,12 @@ def test_relay_notice_shows_and_reloads_outputs(
     saved = store.load().output_device_name
     calls = list(session.calls)
     w._list_devices = lambda: [OutputDevice(3, "スピーカー")]  # G435 は消え、番号も変わった
+    w.show()  # 実際の窓と同じく、表示した状態で大きさを確かめる
     w.apply_snapshot(Snapshot(State.WAITING, None, "", notice=RelayNotice.LOST))
     assert w.notice.isVisibleTo(w)
     assert notice_for(RelayNotice.LOST).what in w.notice.text()
+    # 折り返した行がすべて入る高さに合わせる（切れていた。実機）
+    assert w.notice.height() >= w.notice.heightForWidth(w.notice.width())
     assert w.output.currentText() == "G435"  # 消えた出し先も名前だけ残す
     assert w.output.currentData() is None
     assert w.output.itemData(w.output.findText("スピーカー")) == 3

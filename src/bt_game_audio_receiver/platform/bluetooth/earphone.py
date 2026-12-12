@@ -33,6 +33,20 @@ class EarphoneError(Exception):
     """イヤホンにつなげない・受け口がない。"""
 
 
+class EarphoneNotAnswering(EarphoneError):
+    """イヤホンが呼びかけ（ページング）に応えない（HCI の PAGE_TIMEOUT）。
+
+    Windows の Bluetooth をオフにした直後は、イヤホンが前のつながりが切れたことに
+    まだ気づかず、応えないことがある（実機で、開始から 3.7 秒の呼びかけが応えられなかった。
+    7 秒・10 秒では応えた）。時間をおけばつながるので、呼びかけ直してよい失敗として分ける。
+    """
+
+
+def is_page_timeout(error: BaseException) -> bool:
+    """Bumble の接続の失敗が「呼びかけに応えない」か。"""
+    return getattr(error, "error_code", None) == hci.HCI_PAGE_TIMEOUT_ERROR
+
+
 def bumble_address(address: str) -> hci.Address:
     """「AA:BB:...」を Bumble のアドレスにする。
 
@@ -68,6 +82,8 @@ class EarphoneLink:  # pragma: no cover  イヤホンが要るので、実機で
         try:
             conn = await device.connect(bumble_address(address), transport=PhysicalTransport.BR_EDR)
         except Exception as e:  # noqa: BLE001  Bumble の接続の失敗はいろいろな形で来る
+            if is_page_timeout(e):
+                raise EarphoneNotAnswering(f"応えない：{e!r}") from e
             raise EarphoneError(f"つながらない：{e!r}") from e
         conn.on("disconnection", on_lost)
         try:

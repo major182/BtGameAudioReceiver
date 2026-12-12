@@ -9,6 +9,7 @@ from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.app.session import Session, SessionThread, Snapshot
 from bt_game_audio_receiver.core.failures import Failure, RelayNotice
 from bt_game_audio_receiver.core.state import Event, State
+from bt_game_audio_receiver.platform.bluetooth.earphone import EarphoneNotAnswering
 from bt_game_audio_receiver.platform.bluetooth.firmware import FirmwareNotFoundError
 from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
 from bt_game_audio_receiver.platform.driver.client import DriverError
@@ -74,6 +75,7 @@ class FakeReceiver:
         self._stopped = asyncio.Event()
         self.calls: list[str] = []
         self.connect_error: Exception | None = None
+        self.connect_failures: list[Exception] = []  # 先頭から1回ずつ失敗させる
         self.connect_gate = asyncio.Event()  # イヤホンへのつなぎを待たせる
         self.connect_gate.set()
         self.on_lost: Callable[[int], None] | None = None
@@ -83,6 +85,8 @@ class FakeReceiver:
     ) -> object:
         self.calls.append(f"connect {address}")
         await self.connect_gate.wait()
+        if self.connect_failures:
+            raise self.connect_failures.pop(0)
         if self.connect_error is not None:
             raise self.connect_error
         self.on_lost = on_lost
@@ -870,9 +874,16 @@ def test_earphone_lost_or_send_error_falls_back_to_pc(how: str) -> None:
         assert s.notice is (RelayNotice.LOST if how == "lost" else RelayNotice.SEND_FAILED)
         assert env.snapshots[-1].notice is s.notice
         assert env.snapshots[-1].state is State.WAITING  # 失敗にはしない
-        # 切れた知らせと送れない知らせが続いても、最初の理由のまま
+        # 続けて知らせが来ても、やめる処理は1回だけ
         relay.on_error(OSError("続けて送れない"))
         assert env.refreshes == 1
+        assert s.notice is (RelayNotice.LOST if how == "lost" else RelayNotice.SEND_FAILED)
+        # 送れない → 切れた（ケースに入れたとき、実機の順）：理由は「切れた」に書き換える
+        assert r.on_lost is not None
+        r.on_lost(0x16)
+        assert env.refreshes == 1
+        assert s.notice is RelayNotice.LOST
+        assert env.snapshots[-1].notice is RelayNotice.LOST
         await s.stop()
 
     run(flow)
@@ -1010,6 +1021,40 @@ def test_key_or_connect_error_sets_notice_and_next_start_clears_it() -> None:
         assert s.notice is None  # 開始で消える
         await settle()
         assert s.notice is RelayNotice.CONNECT_FAILED
+        await s.stop()
+
+    run(flow)
+
+
+@pytest.mark.parametrize(("limit", "relayed"), [(20.0, True), (0.0, False)])
+def test_earphone_not_answering_is_retried_until_limit(limit: float, relayed: bool) -> None:
+    """切り替えの直後にイヤホンが応えない：上限まで呼びかけ直す（実機の PAGE_TIMEOUT）。
+
+    上限の内ならつながって中継する。上限を過ぎたら PC の出力に戻し、理由を出す。
+    """
+    env = bt_env()
+    env.session._earphone_retry_limit = limit
+    orig = env._receiver
+
+    def make(events: ReceiverEvents) -> FakeReceiver:
+        r = orig(events)
+        r.connect_failures = [EarphoneNotAnswering("応えない"), EarphoneNotAnswering("応えない")]
+        return r
+
+    env.session._receiver_factory = make
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        for _ in range(5):  # 呼びかけ直すたびに、タスクが何回か回る
+            await settle()
+        if relayed:
+            assert env.receivers[0].calls == [f"connect {EARPHONE}"] * 3
+            assert s.pipeline.relay is env.relays[0]
+            assert s.notice is None
+        else:
+            assert env.receivers[0].calls == [f"connect {EARPHONE}", f"forget {EARPHONE}"]
+            assert s.notice is RelayNotice.CONNECT_FAILED
         await s.stop()
 
     run(flow)
