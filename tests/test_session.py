@@ -936,3 +936,34 @@ def test_retry_with_same_output_keeps_planned_relay() -> None:
 
     run(flow)
     assert env.switcher.calls.count("key") == 1
+
+
+def test_retry_after_start_failure_keeps_waiting_for_relay() -> None:
+    """起動中の失敗から「もう一度」：つなぎ直すまで中継を待ち、つながったら中継する。"""
+    env = bt_env()
+    env.firmware_error = FirmwareNotFoundError()
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        assert s.machine.failure is Failure.NO_FIRMWARE
+        env.firmware_error = None
+        gate = asyncio.Event()
+        orig = env._receiver
+
+        def make(events: ReceiverEvents) -> FakeReceiver:
+            r = orig(events)
+            r.connect_gate = gate
+            return r
+
+        s._receiver_factory = make
+        await s.retry()
+        await settle()
+        assert s.pipeline.holding  # つながるまでは待つ
+        gate.set()
+        await settle()
+        assert s.pipeline.relay is env.relays[-1]
+        await s.stop()
+
+    run(flow)

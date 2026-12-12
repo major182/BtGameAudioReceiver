@@ -165,6 +165,9 @@ class Session:
             await self._switch_then_open()
         elif self.machine.state is State.STARTING:
             await self._close_receiver()
+            if self._earphone_key is not None:
+                # 新しい受け口でつなぎ直すまで、中継を待つ（消えた出し先を PC の出力として開かない）
+                self.pipeline.hold()
             await self._open_receiver()
         elif self.machine.state is State.REVERTING:
             await self._revert()
