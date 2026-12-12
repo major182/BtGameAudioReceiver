@@ -7,7 +7,11 @@ Switch 2 の SBC（bitpool 53）はイヤホンの上限（38 など）を超え
 管理者として動かす（イヤホンの鍵を Windows から読むのと、ドライバーの切り替えのため）。
 Switch 2 の鍵はツールの keys.json を使う（本体と同じ）。イヤホンの鍵はメモリーの中だけに置く。
 
-使い方（管理者）：python -X utf8 scripts/s6_relay.py <イヤホンの名前の一部> <記録のファイル> [秒]
+使い方（管理者）：python -X utf8 scripts/s6_relay.py <イヤホンの名前の一部> <記録のファイル> [秒] [--frames N]
+--frames N は、1つの包みに入れる SBC の数（省くと、包みの大きさの上限まで詰める）。
+--late-start は、イヤホンへの送り始めの合図（AVDTP の START）を、Switch 2 の最初の音が来てから出す。
+--prebuffer MS は、送り始める前に MS ミリ秒分ためる（揺れを吸うクッション。省くと 0）。
+--max MS は、送り待ちが MS ミリ秒を超えたら、古い分を捨ててクッションの量まで詰める（省くと詰めない）。
 """
 
 import asyncio
@@ -29,6 +33,7 @@ from bumble.a2dp import (
 )
 from bumble.avdtp import (
     AVDTP_AUDIO_MEDIA_TYPE,
+    AVDTP_DELAY_REPORTING_SERVICE_CATEGORY,
     Listener,
     MediaCodecCapabilities,
     MediaPacketPump,
@@ -108,6 +113,13 @@ class Reencoder:
         self.in_samples = 0
         self.read_bytes = 0
         self.wait_count = 0  # 送り手が音を待った回数（受けが遅れた）
+        self.got_first = asyncio.Event()  # Switch 2 の最初の音が来た
+        self.frame_bytes = 0  # イヤホン向けの SBC 1枠のバイト数（bitpool が一定なので同じ）
+        self.prebuffer_bytes = 0
+        self.max_bytes = 0  # 0 なら詰めない
+        self.started = False
+        self.clear_on_first_read = False  # 送り始めた瞬間に、それまでたまった分を捨てる
+        self.trimmed_ms = 0.0  # 詰めた（捨てた）音の長さの合計
 
     def first_frame(self) -> bytes:
         """無音を1枠ぶん変換して、作られる SBC の形式を調べる。"""
@@ -122,6 +134,7 @@ class Reencoder:
 
     def on_rtp(self, packet: MediaPacket) -> None:
         self.in_packets += 1
+        self.got_first.set()
         for floats in self.decoder.decode_media_payload(bytes(packet.payload)):
             pcm = (np.clip(floats, -1.0, 1.0) * 32767).astype(np.int16).reshape(-1, 2)
             self.in_samples += len(pcm)
@@ -134,9 +147,23 @@ class Reencoder:
         frame.sample_rate = RATE
         for p in self.enc.encode(frame):
             self.out += bytes(p)
+        if self.max_bytes and len(self.out) > self.max_bytes:
+            # たまりすぎたら、古い分を枠の単位で捨てて、クッションの量まで戻す
+            drop = (len(self.out) - self.prebuffer_bytes) // self.frame_bytes * self.frame_bytes
+            del self.out[:drop]
+            self.trimmed_ms += drop / self.frame_bytes * self.frame_size / RATE * 1000
         self.ready.set()
 
     async def read(self, count: int) -> bytes:
+        if not self.started:
+            if self.clear_on_first_read:
+                # 送り始めの合図が通るまでにたまった分は、遅れになるので捨てる
+                del self.out[: len(self.out) // self.frame_bytes * self.frame_bytes]
+            # 最初だけ、クッションの量がたまるまで待つ。以後は送り手が時刻どおりに取り出す
+            while len(self.out) < max(count, self.prebuffer_bytes):
+                self.ready.clear()
+                await self.ready.wait()
+            self.started = True
         while len(self.out) < count:
             self.wait_count += 1
             self.ready.clear()
@@ -178,7 +205,7 @@ def codec_caps(sbc: bytes) -> MediaCodecCapabilities:
     )
 
 
-async def relay(addr12: str, key: bytes, seconds: float) -> None:
+async def relay(addr12: str, key: bytes, seconds: float, frames: int | None) -> None:
     earphone = hci.Address(base.colon(addr12) + "/P")
     store = CombinedKeyStore(
         JsonKeyStore(filename=str(keys_file(app_dir()))),
@@ -249,16 +276,45 @@ async def relay(addr12: str, key: bytes, seconds: float) -> None:
                 max_bp = min(max_bp, cap.media_codec_information.maximum_bitpool_value)
         rec = Reencoder(int(345_000 * max_bp / 53 * 0.9))
         first = rec.first_frame()
+        rec.frame_bytes = len(first)
+
+        def ms_arg(name: str) -> float:
+            return float(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else 0.0
+
+        bytes_per_ms_ = len(first) / (rec.frame_size / RATE * 1000)
+        rec.prebuffer_bytes = int(ms_arg("--prebuffer") * bytes_per_ms_)
+        rec.max_bytes = int(ms_arg("--max") * bytes_per_ms_)
+        log(f"[音] クッション {ms_arg('--prebuffer'):.0f} ms・詰める上限 {ms_arg('--max'):.0f} ms（0 は詰めない）")
         log(f"[音] イヤホン向け：bitpool の上限 {max_bp}・作る SBC の bitpool {first[2]}")
-        pump = MediaPacketPump(SbcPacketSource(rec.read, ear.l2cap_channel.peer_mtu).packets)
-        stream = await ear.create_stream(ear.add_source(codec_caps(first), pump), remote)
-        await stream.start()
-        log("[音] イヤホンへの通り道を開いた（音が来るまで待つ）")
+        # 包みの大きさ：見出し（RTP 12＋SBC の数 1 バイト）＋ SBC の枠 × 数
+        mtu = ear.l2cap_channel.peer_mtu
+        if frames:
+            mtu = min(mtu, 13 + frames * len(first))
+        per_packet = (mtu - 13) // len(first)
+        log(f"[音] 1つの包みに SBC {per_packet} 枠（{per_packet * rec.frame_size / RATE * 1000:.1f} ms 分）")
+        pump = MediaPacketPump(SbcPacketSource(rec.read, mtu).packets)
+        # イヤホンが「遅れの知らせ」（delay report）に対応していれば受け取る
+        delay_ok = any(
+            c.service_category == AVDTP_DELAY_REPORTING_SERVICE_CATEGORY for c in remote.capabilities
+        )
+        log(f"[音] イヤホンの遅れの知らせ：{'対応' if delay_ok else '非対応'}")
+        local = ear.add_source(codec_caps(first), pump, delay_ok)
+        local.on("delay_report", lambda d: log(f"[遅れ] イヤホンが知らせた再生の遅れ {d / 10:.1f} ms"))
+        stream = await ear.create_stream(local, remote)
+        late = "--late-start" in sys.argv
+        rec.clear_on_first_read = late
+        if not late:
+            await stream.start()
+            log("[音] イヤホンへの通り道を開いた（音が来るまで待つ）")
 
         # ---- 2. Switch 2 を待つ ----
         await device.set_discoverable(True)
         await device.set_connectable(True)
         log("[接続] Switch 2 から「BtGameAudioReceiver-dev」につないでください")
+        if late:
+            await rec.got_first.wait()
+            await stream.start()
+            log("[音] Switch 2 の音が来たので、イヤホンへの送り始めの合図を出した")
 
         bytes_per_ms = None
         end = time.monotonic() + seconds
@@ -272,7 +328,7 @@ async def relay(addr12: str, key: bytes, seconds: float) -> None:
             backlog = len(rec.out) / bytes_per_ms if bytes_per_ms else 0
             log(
                 f"[状況] 受けた {rec.in_packets} 塊（{rec.in_samples / RATE:.1f} 秒分）・"
-                f"送り待ち {backlog:.0f} ms・送り手が待った回数 {rec.wait_count}"
+                f"送り待ち {backlog:.0f} ms・送り手が待った回数 {rec.wait_count}・詰めた {rec.trimmed_ms:.0f} ms"
             )
         log("[終了] 時間になった")
         await pump.stop()
@@ -280,7 +336,11 @@ async def relay(addr12: str, key: bytes, seconds: float) -> None:
 
 def main() -> None:
     name_part, base.LOG = sys.argv[1], Path(sys.argv[2])
-    seconds = float(sys.argv[3]) if len(sys.argv) > 3 else 180.0
+    rest = sys.argv[3:]
+    frames = int(rest[rest.index("--frames") + 1]) if "--frames" in rest else None
+    valued = {"--frames", "--prebuffer", "--max"}
+    nums = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] not in valued)]
+    seconds = float(nums[0]) if nums else 180.0
     base.LOG.write_text("", encoding="utf-8")
     driver = None
     try:
@@ -293,7 +353,7 @@ def main() -> None:
         driver.switch_to_winusb()
         log("[部品] WinUSB に切り替えた")
         os.environ["BUMBLE_RTK_FIRMWARE_DIR"] = str(fw)
-        asyncio.run(relay(addr12, key, seconds))
+        asyncio.run(relay(addr12, key, seconds, frames))
     except BaseException:  # noqa: BLE001  試作なので、何が起きても記録して戻す
         log("[失敗] " + traceback.format_exc())
     finally:

@@ -100,7 +100,9 @@ uv run python -X utf8 scripts/it_receive.py 180 <出力機器の番号>
 どちらも管理者として動かします（Windows がイヤホンと結んだ鍵をレジストリから読むのと、ドライバーの切り替えのため）。イヤホンは先に Windows でペアリングしておきます。鍵はメモリーの中だけで使い、表示・保存しません（有無と長さだけを記録します）。終わったら、失敗しても Windows のドライバーに戻します。
 
 - `s6_source.py`：イヤホンへ試験の音（左 440 Hz・右 660 Hz）を送る（S-6a・Q-08）
-- `s6_relay.py`：Switch 2 から受けながら、イヤホン向けの SBC に変換し直して送る（S-6c・Q-09）
+- `s6_relay.py`：Switch 2 から受けながら、イヤホン向けの SBC に変換し直して送る（S-6c・Q-09）。遅れが小さいのは `--late-start --prebuffer 80 --max 200` の組み合わせ（Issue #44）
+- `s6_source.py --clicks --ref <機器の番号>`：1秒ごとの「ピッ」を、イヤホンと PC の出力機器から同時に鳴らし、ずれでイヤホンの遅れを耳で比べる
+- 始める前に、Windows の設定でイヤホンを切断しておく（つながり直した直後に切り替えると、Windows の機器の管理が詰まることがあった）
 
 ```powershell
 $py = (Resolve-Path .venv\Scripts\python.exe).Path
