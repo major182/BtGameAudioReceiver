@@ -31,6 +31,10 @@ class DeviceNotFoundError(OSError):
     """部品が見つからない。"""
 
 
+class DeviceInUseError(OSError):
+    """WinUSB を入れたが、元のドライバーが外れきらなかった（Windows が部品を使っている。#53）。"""
+
+
 class _GUID(ctypes.Structure):
     _fields_ = [
         ("d1", wt.DWORD),
@@ -204,6 +208,10 @@ class SetupApiDriver:
                 ),
                 "WinUSB の割り当て",
             )
+            # Windows がスピーカーなどで Bluetooth を使っていると、音のエンジンが部品の取り外しを
+            # 止め、「再起動が要る」と返る。このままでは WinUSB で開けない（LIBUSB_ERROR_ACCESS）
+            if reboot.value:
+                raise DeviceInUseError("Windows が部品を使っていて、切り替えが終わりませんでした")
         finally:
             self._setupapi.SetupDiDestroyDeviceInfoList(hdi)
 

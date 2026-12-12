@@ -24,9 +24,12 @@ Launcher = Callable[[str, list[str]], bool]
 _HELPER_MODULE = "bt_game_audio_receiver.platform.driver.helper"
 _CONNECT_TIMEOUT = 30.0  # 切り替え係がつないでくるまで待つ秒
 # 係の返事を待つ秒の上限。Windows の機器の管理（PnP）が詰まると、係が返事をしないまま止まるため
-# （06 の 3.5。実機で、切り替えはふだん 0.6 秒・戻しは 3 秒前後）
-SWITCH_TIMEOUT = 20.0
-REVERT_TIMEOUT = 30.0
+# （06 の 3.5。実機で、切り替えはふだん 0.6 秒・戻しは 3 秒前後）。
+# Windows が Bluetooth の機器で音を流していて取り外しを止められると、切り替えに 6〜20 秒超、
+# 戻しに約 19 秒かかった（#53）。そのときも係の「Windows が使っている」の返事を
+# 受けられるよう、長めにとる
+SWITCH_TIMEOUT = 60.0
+REVERT_TIMEOUT = 60.0
 KEY_TIMEOUT = 10.0
 
 

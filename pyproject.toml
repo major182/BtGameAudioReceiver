@@ -10,6 +10,8 @@ dependencies = [
     "numpy==2.5.5",
     "pyside6==6.12.1",
     "sounddevice==0.5.6",
+    "winrt-runtime==4.2.1",
+    "winrt-windows-devices-radios==4!10.0.28000.2957",
 ]
 
 [dependency-groups]
@@ -62,4 +64,5 @@ filterwarnings = [
 # 差し替えてテストし、実機での確認（03 の IT）で確かめる
 omit = [
     "*/platform/driver/setupapi.py",
+    "*/platform/driver/bt_radio.py",
 ]

@@ -76,10 +76,36 @@ class FakeReceiver:
         self._stopped.set()
 
 
+class FakeRadio:
+    """Windows の Bluetooth のオン・オフの偽物（#53）。"""
+
+    def __init__(self, on: bool | None = True) -> None:
+        self.on = on
+        self.calls: list[str] = []
+        self.read_error: Exception | None = None
+        self.set_error: Exception | None = None
+        self.set_result = True
+
+    async def is_on(self) -> bool | None:
+        self.calls.append("read")
+        if self.read_error is not None:
+            raise self.read_error
+        return self.on
+
+    async def set_on(self, on: bool) -> bool:
+        self.calls.append("on" if on else "off")
+        if self.set_error is not None:
+            raise self.set_error
+        if self.set_result:
+            self.on = on
+        return self.set_result
+
+
 class Env:
     """Session と偽物の部品の組。"""
 
-    def __init__(self, record_exists: bool = False) -> None:
+    def __init__(self, record_exists: bool = False, radio: FakeRadio | None = None) -> None:
+        self.radio = radio
         self.switcher = FakeSwitcher()
         self.record = FakeRecord(record_exists)
         self.firmware_error: Exception | None = None
@@ -100,6 +126,8 @@ class Env:
             receiver_factory=self._receiver,
             pipeline=AudioPipeline(FakeDecoder, output_factory),
             listener=self.snapshots.append,
+            radio=radio,
+            release_wait=0,
         )
 
     def _firmware(self) -> None:
@@ -511,3 +539,119 @@ def test_snapshot_tells_driver_switched() -> None:
     env.switcher.errors["switch"] = Failure.SWITCH_FAILED
     run(env.session.start)
     assert env.snapshots[-1].driver_switched is False  # 切り替える前の失敗
+
+
+# --- Windows の Bluetooth を手放させる（06 の 3.1・#53） ---
+
+
+async def start_and_stop(env: Env) -> None:
+    await env.session.start()
+    await settle()
+    await env.session.stop()
+
+
+def test_radio_turned_off_before_switch_and_back_on_after_revert() -> None:
+    """オンだった：切り替える前にオフにし、戻した後にオンへ戻す。"""
+    env = Env(radio=FakeRadio(on=True))
+    order: list[str] = []
+    env.switcher.calls = order
+    radio = env.radio
+    assert radio is not None
+    radio.calls = order
+    run(lambda: start_and_stop(env))
+    assert order == ["start", "read", "off", "switch", "revert", "on"]
+    assert env.state is State.STOPPED
+
+
+def test_radio_kept_off_when_it_was_off() -> None:
+    """元からオフ：オフにはせず、戻した後に（Windows が勝手にオンにした分を）オフへ戻す。"""
+    radio = FakeRadio(on=False)
+    env = Env(radio=radio)
+    run(lambda: start_and_stop(env))
+    assert radio.calls == ["read", "off"]
+
+
+@pytest.mark.parametrize("on", [None])
+def test_radio_not_found_does_nothing(on: bool | None) -> None:
+    """無線が見つからない PC：何もせずに切り替える。"""
+    radio = FakeRadio(on=on)
+    env = Env(radio=radio)
+    run(lambda: start_and_stop(env))
+    assert radio.calls == ["read"]
+    assert env.state is State.STOPPED
+
+
+def test_radio_read_error_still_switches() -> None:
+    """無線の API が使えなくても、切り替えは続ける（係が使っている機器を見分ける）。"""
+    radio = FakeRadio()
+    radio.read_error = OSError("使えない")
+    env = Env(radio=radio)
+    run(lambda: start_and_stop(env))
+    assert env.switcher.calls == ["start", "switch", "revert"]
+    assert env.state is State.STOPPED
+
+
+@pytest.mark.parametrize("problem", ["refused", "error"])
+def test_radio_restore_problem_does_not_block_stop(problem: str) -> None:
+    """戻した後に元の状態へ戻せなくても、停止は終える。"""
+    radio = FakeRadio(on=True)
+    env = Env(radio=radio)
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        if problem == "refused":
+            radio.set_result = False
+        else:
+            radio.set_error = OSError("戻せない")
+        await env.session.stop()
+
+    run(flow)
+    assert radio.calls[-1] == "on"
+    assert env.state is State.STOPPED
+
+
+def test_radio_off_refused_skips_wait_and_still_switches() -> None:
+    """オフにできなかった：待たずに切り替える。戻した後は元（オン）へ戻すよう頼む。"""
+    radio = FakeRadio(on=True)
+    radio.set_result = False
+    env = Env(radio=radio)
+    run(lambda: start_and_stop(env))
+    assert radio.calls == ["read", "off", "on"]
+    assert env.switcher.calls == ["start", "switch", "revert"]
+
+
+def test_bt_in_use_then_retry_keeps_first_radio_state_and_close_restores() -> None:
+    """Windows が使っていて切り替えられない → もう一度 → 閉じる。
+
+    もう一度のときは、最初（開始の前）の状態を覚えたままにする。係が戻して終わったので、
+    閉じるときに Bluetooth を元へ戻す。
+    """
+    radio = FakeRadio(on=True)
+    env = Env(radio=radio)
+
+    async def flow() -> None:
+        env.switcher.errors["switch"] = Failure.BT_IN_USE
+        await env.session.start()
+        assert env.session.machine.failure is Failure.BT_IN_USE
+        env.switcher.errors["switch"] = Failure.BT_IN_USE
+        await env.session.retry()
+        await env.session.close()
+
+    run(flow)
+    assert radio.calls == ["read", "off", "read", "on"]
+    assert "revert" not in env.switcher.calls
+
+
+def test_close_while_running_restores_radio_once() -> None:
+    """動いている間に閉じる：戻した後に1回だけ元へ戻す。"""
+    radio = FakeRadio(on=True)
+    env = Env(radio=radio)
+
+    async def flow() -> None:
+        await env.session.start()
+        await settle()
+        await env.session.close()
+
+    run(flow)
+    assert radio.calls == ["read", "off", "on"]

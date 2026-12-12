@@ -16,6 +16,7 @@ from bt_game_audio_receiver.platform.bluetooth.receiver import (
     ReceiverConfig,
     ReceiverEvents,
 )
+from bt_game_audio_receiver.platform.driver.bt_radio import WinRadio
 from bt_game_audio_receiver.platform.driver.client import DriverSwitcher
 from bt_game_audio_receiver.platform.store import paths
 from bt_game_audio_receiver.platform.store.switch_record import SwitchRecord
@@ -53,4 +54,5 @@ def build_session(
         receiver_factory=make_receiver,
         pipeline=AudioPipeline(SbcDecoder, make_output, output_device),
         listener=listener,
+        radio=WinRadio(),
     )
