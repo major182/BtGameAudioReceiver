@@ -148,6 +148,9 @@ class Session:
         self.peer_name = ""
         self._receiver: Receiver | None = None
         self._receiver_task: asyncio.Task[None] | None = None
+        # 中継の後片付けのタスク。asyncio はタスクを弱い参照でしか持たないので、終わるまで
+        # ここで持つ（持たないと途中で消え、イヤホンとの接続が残ることがある。#64 A-2）
+        self._cleanup_tasks: set[asyncio.Task[None]] = set()
 
     # --- 画面の操作 ---
 
@@ -176,7 +179,11 @@ class Session:
         elif self.machine.state is State.STARTING:
             await self._close_receiver()
             if self._earphone_key is not None:
-                # 新しい受け口でつなぎ直すまで、中継を待つ（消えた出し先を PC の出力として開かない）
+                # 新しい受け口でつなぎ直すまで、中継を待つ（消えた出し先を PC の出力として
+                # 開かない）。
+                # 前の回のお知らせを消す：残っていると、つなぎ直しに失敗したとき中継をやめる
+                # 処理が「もうやめている」と早く戻り、待つ印が外れず音が出ない（#64 A-1）
+                self.notice = None
                 self.pipeline.hold()
             await self._open_receiver()
         elif self.machine.state is State.REVERTING:
@@ -440,7 +447,9 @@ class Session:
         self._notify()
         if relay is not None:
             # 後で動く処理なので、相手のアドレスは今の値を渡す（止める処理と重なると消えているため）
-            asyncio.ensure_future(self._finish_relay(relay, self._earphone))
+            task = asyncio.ensure_future(self._finish_relay(relay, self._earphone))
+            self._cleanup_tasks.add(task)
+            task.add_done_callback(self._cleanup_tasks.discard)
 
     async def _finish_relay(self, relay: EarphoneRelay, address: str | None) -> None:
         with contextlib.suppress(Exception):

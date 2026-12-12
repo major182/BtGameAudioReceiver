@@ -22,7 +22,7 @@
 | Windows の Bluetooth のオン・オフ | PyWinRT（winrt-runtime 4.2.1・winrt-Windows.Devices.Radios 4!10.0.28000.2957） |
 | 道具 | uv 0.12.21・pytest 9.2.0・pytest-cov 7.1.0・ruff 0.17.6・mypy 2.4.1・PyInstaller 6.22.3 |
 
-すべて案（試作 S-5・S-6 の結果で確定する：Q-05）。
+試作 S-5・S-6 の結果を受けて確定（Q-05、2026-12-12）。
 
 - **バージョンは数字で明記する**（「最新版」と書かない）。LTS がある技術は最新の LTS、ない技術は最新の安定版を使う
 - 採用技術・バージョンを変えるときは、技術選定書を先に更新する

@@ -77,7 +77,7 @@ class EarphoneLink:  # pragma: no cover  イヤホンが要るので、実機で
         """つないで受け口を探す。鍵は呼ぶ前に device の鍵の置き場へ入れておくこと。
 
         つながらないとき（イヤホンが応えない など）は EarphoneError を出す。
-        直し方は使い方で違うので、画面では「もう一度お試しください」とだけ促す（R-3b）。
+        呼ぶ側は、中継をやめて既定の PC の出力で鳴らし、理由をお知らせに出す（#59）。
         """
         try:
             conn = await device.connect(bumble_address(address), transport=PhysicalTransport.BR_EDR)

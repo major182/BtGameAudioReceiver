@@ -1,6 +1,6 @@
-"""Windows に登録された Bluetooth の機器を読む（06 の 3.5・F-AU-02・NF-SC-03）。
+"""Windows に登録された Bluetooth のイヤホンの鍵を読む（06 の 3.5・F-AU-02・NF-SC-03）。
 
-- 候補の一覧：BTHPORT の Devices から、名前と機器の種類を読む（普通の権限で読める）
+- 候補の一覧は、Windows の音の出し先から作る（#58。platform/driver/bt_outputs.py）
 - 鍵：BTHPORT の Keys は SYSTEM だけが読める。切り替え係（管理者）がバックアップの権限で開いて読む
   鍵は返すだけで、ここでは書き出さない・記録に出さない（NF-SC-02・03）
 
@@ -8,13 +8,9 @@
 """
 
 import re
-from dataclasses import dataclass
 from typing import Protocol
 
-from bt_game_audio_receiver.core.bt_class import is_audio_renderer
-
 BTHPORT = r"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters"
-DEVICES = BTHPORT + r"\Devices"
 KEYS = BTHPORT + r"\Keys"
 LINK_KEY_BYTES = 16
 _ADDRESS = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")
@@ -36,41 +32,9 @@ class EarphoneKeyNotFound(Exception):
     """Windows にイヤホンの鍵がない（ペアリングされていない・形が違う）。"""
 
 
-@dataclass(frozen=True)
-class Earphone:
-    """出し先の候補のイヤホン。address は「AA:BB:CC:DD:EE:FF」の形。"""
-
-    address: str
-    name: str
-
-
-def to_colon(addr12: str) -> str:
-    """登録のキーの名前（12 桁の16進）を「AA:BB:...」の形にする。"""
-    return ":".join(addr12[i : i + 2] for i in range(0, 12, 2)).upper()
-
-
 def to_addr12(address: str) -> str:
     """「AA:BB:...」を登録のキーの名前の形（小文字12桁）にする。"""
     return address.replace(":", "").lower()
-
-
-def _decode_name(raw: object) -> str:
-    # 名前は UTF-8 のバイト列で、後ろに 0 が付いている
-    if isinstance(raw, (bytes, bytearray)):
-        return bytes(raw).split(b"\0")[0].decode("utf-8", "replace")
-    return str(raw) if raw is not None else ""
-
-
-def list_earphones(reg: Registry) -> list[Earphone]:
-    """音を鳴らす機器だけを、名前の順に返す。名前のないものは出さない。"""
-    found: list[Earphone] = []
-    for addr12 in reg.subkeys(DEVICES):
-        path = DEVICES + "\\" + addr12
-        cod = reg.value(path, "COD")
-        name = _decode_name(reg.value(path, "Name"))
-        if isinstance(cod, int) and is_audio_renderer(cod) and name and len(addr12) == 12:
-            found.append(Earphone(to_colon(addr12), name))
-    return sorted(found, key=lambda e: e.name.lower())
 
 
 def read_link_key(reg: Registry, address: str) -> bytes:
