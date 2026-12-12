@@ -70,3 +70,42 @@ MESSAGES: dict[Failure, FailureMessage] = {
 def message_for(failure: Failure) -> FailureMessage:
     """失敗の種類に対応する文言を返す。"""
     return MESSAGES[failure]
+
+
+class RelayNotice(Enum):
+    """イヤホンへの中継をやめて、PC の既定の出し先で鳴らしている理由（06 の 3.5・#59）。
+
+    失敗ではない（ゲーム機との接続は続く）ので、Failure とは分ける。
+    """
+
+    NO_KEY = auto()  # イヤホンの鍵が Windows にない・読めない
+    CONNECT_FAILED = auto()  # イヤホンにつながらない（電源が切れている・ケースの中・受け口がない）
+    LOST = auto()  # 中継の途中でイヤホンが切れた
+    SEND_FAILED = auto()  # イヤホンへ音を送れない
+
+
+_FALLBACK = "PC の既定の出し先で鳴らしています"
+
+NOTICES: dict[RelayNotice, FailureMessage] = {
+    RelayNotice.NO_KEY: FailureMessage(
+        f"イヤホンの鍵が Windows に見つからないため、{_FALLBACK}",
+        "Windows の Bluetooth の設定でイヤホンをペアリングしてから、停止して開始し直してください",
+    ),
+    RelayNotice.CONNECT_FAILED: FailureMessage(
+        f"イヤホンにつながらないため、{_FALLBACK}",
+        "イヤホンをケースから出して電源を入れ、停止して開始し直してください",
+    ),
+    RelayNotice.LOST: FailureMessage(
+        f"イヤホンが切れたため、{_FALLBACK}",
+        "イヤホンで聞くには、イヤホンの電源を入れてから、停止して開始し直してください",
+    ),
+    RelayNotice.SEND_FAILED: FailureMessage(
+        f"イヤホンへ音を送れないため、{_FALLBACK}",
+        "イヤホンで聞くには、停止して開始し直してください",
+    ),
+}
+
+
+def notice_for(notice: RelayNotice) -> FailureMessage:
+    """中継をやめた理由に対応する文言を返す。"""
+    return NOTICES[notice]

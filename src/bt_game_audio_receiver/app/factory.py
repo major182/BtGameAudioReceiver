@@ -11,7 +11,7 @@ from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.app.relay import EarphoneRelay, Link
 from bt_game_audio_receiver.app.session import Listener, Session
 from bt_game_audio_receiver.core.audio import JitterBuffer
-from bt_game_audio_receiver.platform.audio.output import AudioOutput
+from bt_game_audio_receiver.platform.audio.output import AudioOutput, refresh_devices
 from bt_game_audio_receiver.platform.audio.sbc import SbcDecoder
 from bt_game_audio_receiver.platform.audio.sbc_encoder import SbcEncoder
 from bt_game_audio_receiver.platform.bluetooth.firmware import prepare_firmware
@@ -66,4 +66,5 @@ def build_session(
         radio=WinRadio(),
         find_bt_output=find_bluetooth_output,
         relay_factory=make_relay,
+        refresh_outputs=refresh_devices,
     )

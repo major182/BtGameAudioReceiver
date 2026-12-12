@@ -85,6 +85,10 @@ class MainWindow(QWidget):
         self.status.setWordWrap(True)
         self.next_step = QLabel()
         self.next_step.setWordWrap(True)
+        self.notice = QLabel()  # 中継をやめたときのお知らせ（#59）
+        self.notice.setWordWrap(True)
+        self._list_devices = list_devices
+        self._notice_shown = False
 
         self.start_button = QPushButton("開始")
         self.stop_button = QPushButton("停止")
@@ -132,6 +136,7 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self.status)
         layout.addWidget(self.next_step)
+        layout.addWidget(self.notice)
         layout.addLayout(failure_buttons)
         layout.addLayout(buttons)
         layout.addLayout(out_row)
@@ -157,6 +162,12 @@ class MainWindow(QWidget):
         self.status.setStyleSheet(ERROR_STYLE if view.is_error else NORMAL_STYLE)
         self.next_step.setText(view.next_step)
         self.next_step.setVisible(view.is_error)
+        shown = bool(view.what) and not view.is_error
+        self.notice.setText(f"{view.what}\n{view.next_step}" if shown else "")
+        self.notice.setVisible(shown)
+        if shown and not self._notice_shown:
+            self.reload_outputs()  # Session が一覧を読み直したので、番号を合わせる
+        self._notice_shown = shown
         self.start_button.setEnabled(view.start_enabled)
         self.stop_button.setEnabled(view.stop_enabled)
         self.retry_button.setVisible(view.retry_visible)
@@ -168,6 +179,24 @@ class MainWindow(QWidget):
         logger.info("状態：%s", view.status)
         if self._closing and snap.state is State.STOPPED:
             self.close()
+
+    def reload_outputs(self) -> None:
+        """出し先の一覧を読み直す。選んでいた名前は残す（設定と中継の相手を変えないため）。
+
+        いまは消えている出し先（オフにした Bluetooth のイヤホン）も、名前だけ残す。
+        番号は持たない（None：既定の出し先）。
+        """
+        name = self.output.currentText()
+        self.output.blockSignals(True)  # 読み直しを「選び直した」と扱わない
+        self.output.clear()
+        for d in self._list_devices():
+            self.output.addItem(d.name, d.index)
+        if (i := self.output.findText(name)) >= 0:
+            self.output.setCurrentIndex(i)
+        elif name:
+            self.output.addItem(name, None)
+            self.output.setCurrentIndex(self.output.count() - 1)
+        self.output.blockSignals(False)
 
     def _refresh_format(self) -> None:
         p = self._session.pipeline

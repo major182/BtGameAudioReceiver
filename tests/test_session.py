@@ -7,7 +7,7 @@ import pytest
 
 from bt_game_audio_receiver.app.pipeline import AudioPipeline
 from bt_game_audio_receiver.app.session import Session, SessionThread, Snapshot
-from bt_game_audio_receiver.core.failures import Failure
+from bt_game_audio_receiver.core.failures import Failure, RelayNotice
 from bt_game_audio_receiver.core.state import Event, State
 from bt_game_audio_receiver.platform.bluetooth.firmware import FirmwareNotFoundError
 from bt_game_audio_receiver.platform.bluetooth.receiver import ReceiverEvents
@@ -164,6 +164,8 @@ class Env:
         self.radio = radio
         self.relays: list[FakeRelay] = []
         self.find_error: Exception | None = None
+        self.refreshes = 0  # 出し先の一覧を読み直した回数
+        self.refresh_error: Exception | None = None
         self.switcher = FakeSwitcher()
         self.record = FakeRecord(record_exists)
         self.firmware_error: Exception | None = None
@@ -188,8 +190,14 @@ class Env:
             release_wait=0,
             find_bt_output=self._find if bt_outputs is not None else None,
             relay_factory=self._relay,
+            refresh_outputs=self._refresh,
         )
         self.bt_outputs = bt_outputs or {}
+
+    def _refresh(self) -> None:
+        self.refreshes += 1
+        if self.refresh_error is not None:
+            raise self.refresh_error
 
     def _find(self, name: str) -> str | None:
         if self.find_error is not None:
@@ -858,6 +866,13 @@ def test_earphone_lost_or_send_error_falls_back_to_pc(how: str) -> None:
         assert not s.pipeline.holding
         assert relay.closed
         assert r.calls[-1] == f"forget {EARPHONE}"
+        assert env.refreshes == 1  # 一覧を読み直してから PC の出力を開く
+        assert s.notice is (RelayNotice.LOST if how == "lost" else RelayNotice.SEND_FAILED)
+        assert env.snapshots[-1].notice is s.notice
+        assert env.snapshots[-1].state is State.WAITING  # 失敗にはしない
+        # 切れた知らせと送れない知らせが続いても、最初の理由のまま
+        relay.on_error(OSError("続けて送れない"))
+        assert env.refreshes == 1
         await s.stop()
 
     run(flow)
@@ -964,6 +979,37 @@ def test_retry_after_start_failure_keeps_waiting_for_relay() -> None:
         gate.set()
         await settle()
         assert s.pipeline.relay is env.relays[-1]
+        await s.stop()
+
+    run(flow)
+
+
+def test_key_or_connect_error_sets_notice_and_next_start_clears_it() -> None:
+    """鍵がない・つながらない：理由を出す。次の開始では消える（#59）。"""
+    env = bt_env()
+    env.switcher.errors["key"] = Failure.EARPHONE_NO_KEY
+    env.refresh_error = OSError("読み直せない")  # 読み直せなくても今の一覧で開く
+
+    async def flow() -> None:
+        s = env.session
+        await s.start()
+        await settle()
+        assert s.notice is RelayNotice.NO_KEY
+        assert not s.pipeline.holding
+        await s.stop()
+        await settle()
+        orig = env._receiver
+
+        def make(events: ReceiverEvents) -> FakeReceiver:
+            r = orig(events)
+            r.connect_error = OSError("応えない")
+            return r
+
+        s._receiver_factory = make
+        await s.start()
+        assert s.notice is None  # 開始で消える
+        await settle()
+        assert s.notice is RelayNotice.CONNECT_FAILED
         await s.stop()
 
     run(flow)
