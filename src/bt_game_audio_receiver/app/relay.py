@@ -92,6 +92,8 @@ class EarphoneRelay:
         # 閉じ始めたら、届き続けるゲーム機の音で送り始めをやり直さない（閉じていく通り道に
         # 送り始めの合図を出すと「OPEN でない」で失敗する。実機の結合テストで起きた）
         self._closed = False
+        # 止める（SUSPEND）の途中。次の送り始めは、これが終わってから合図を出す（順番を守る）
+        self._suspending: asyncio.Task[None] | None = None
 
     def set_source_format(self, fmt: SbcFormat, max_bitpool: int) -> None:
         """ゲーム機と決めた形式を受け取る（受け取りの部品が、音の通り道ができたときに知らせる）。"""
@@ -159,6 +161,12 @@ class EarphoneRelay:
         silence: bytes | None,
         frame_bytes: int,
     ) -> None:
+        if self._suspending is not None:
+            # 止めた直後につなぎ直したとき、止めると送り始めが入り混じらないよう、止め終わるのを待つ
+            with contextlib.suppress(Exception):
+                await self._suspending
+            if generation != self._generation:
+                return
         try:
             write, mtu = await self.link.start(fmt, lo, hi)
         except Exception as e:  # noqa: BLE001
@@ -172,13 +180,18 @@ class EarphoneRelay:
         self.sender = self._sender_factory(
             queue, write, frames_per_packet(mtu, frame_bytes), fmt.samples_per_frame, silence
         )
-        await self.sender.run()
+        try:
+            await self.sender.run()
+        except Exception as e:  # noqa: BLE001  送る途中でイヤホンへの通り道が閉じたなど
+            # タスクの中で止めると、音が黙って止まり、画面は送っているままになる
+            if generation == self._generation:
+                self._on_error(e)
 
     # ---- 止める ----
     def reset(self) -> None:
         """ゲーム機が切れたとき：送るのを止めて捨てる。次の音で送り始めからやり直す。"""
         self._stop_sending()
-        self._spawn(self.link.suspend())
+        self._suspending = self._spawn(self.link.suspend())
 
     async def close(self) -> None:
         """出し先を PC に戻すとき・止めるとき：送るのを止め、イヤホンとの接続を切る。"""
@@ -206,8 +219,9 @@ class EarphoneRelay:
         """ツールの中の遅れ（送り待ち）。イヤホン自身の遅れ（約 0.3 秒）は含まない。"""
         return None if self.queue is None else self.queue.queued_seconds * 1000
 
-    def _spawn(self, coro: Coroutine[object, object, None]) -> None:
+    def _spawn(self, coro: Coroutine[object, object, None]) -> asyncio.Task[None]:
         # asyncio は走らせたタスクを弱い参照でしか持たないので、終わるまで持っておく
         task = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task

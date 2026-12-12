@@ -59,6 +59,8 @@ class FakeLink:
         self.calls: list[object] = []
         self.gate = asyncio.Event()  # 送り始めの合図が通るのを待たせる
         self.gate.set()
+        self.suspend_gate = asyncio.Event()  # 止める（SUSPEND）が終わるのを待たせる
+        self.suspend_gate.set()
 
     async def start(self, fmt: SbcFormat, lo: int, hi: int) -> tuple[Callable[[bytes], None], int]:
         self.calls.append(("start", fmt, lo, hi))
@@ -69,6 +71,8 @@ class FakeLink:
 
     async def suspend(self) -> None:
         self.calls.append("suspend")
+        await self.suspend_gate.wait()
+        self.calls.append("suspended")
 
     async def close(self) -> None:
         self.calls.append("close")
@@ -96,12 +100,15 @@ class FakeSender:
     ) -> None:
         self.queue, self.fpp, self.spf, self.silence = queue, fpp, spf, silence
         self.stopped = asyncio.Event()
+        self.run_error: Exception | None = None
 
     def stop(self) -> None:
         self.stopped.set()
 
     async def run(self) -> None:
         await self.stopped.wait()
+        if self.run_error is not None:
+            raise self.run_error
 
 
 class Env:
@@ -257,6 +264,71 @@ def test_media_while_closing_does_not_restart() -> None:
         assert len(starts) == 1
         assert len(env.senders) == 1
         assert env.errors == []
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("stopped_by_us", [False, True])
+def test_send_error_is_reported_unless_stopped(stopped_by_us: bool) -> None:
+    """送る途中の失敗（通り道が閉じたなど）を知らせる。自分で止めた後の失敗は知らせない。"""
+
+    async def main() -> None:
+        env = Env(cap(max_bitpool=53))
+        env.relay.set_source_format(SWITCH, 53)
+        env.relay.on_media(payload(1))
+        await settle()
+        sender = env.senders[0]
+        boom = OSError("通り道が閉じた")
+        sender.run_error = boom
+        if stopped_by_us:
+            env.relay.reset()
+        else:
+            sender.stopped.set()
+        await settle()
+        assert env.errors == ([] if stopped_by_us else [boom])
+
+    asyncio.run(main())
+
+
+def test_restart_waits_for_suspend_to_finish() -> None:
+    """止めた直後に音が来ても、止め終わってから送り始めの合図を出す。"""
+
+    async def main() -> None:
+        env = Env(cap(max_bitpool=53))
+        env.relay.set_source_format(SWITCH, 53)
+        env.relay.on_media(payload(1))
+        await settle()
+        env.link.suspend_gate.clear()
+        env.relay.reset()
+        env.relay.on_media(payload(1))
+        await settle()
+        assert env.link.calls[-1] == "suspend"  # まだ送り始めない
+        env.link.suspend_gate.set()
+        await settle()
+        names = [c[0] if isinstance(c, tuple) else c for c in env.link.calls]
+        assert names == ["start", "suspend", "suspended", "start"]
+        await env.relay.close()
+
+    asyncio.run(main())
+
+
+def test_restart_after_suspend_ignored_when_stopped_again() -> None:
+    """止め終わるのを待つ間に、また止められたら、古い送り始めはしない。"""
+
+    async def main() -> None:
+        env = Env(cap(max_bitpool=53))
+        env.relay.set_source_format(SWITCH, 53)
+        env.relay.on_media(payload(1))
+        await settle()
+        env.link.suspend_gate.clear()
+        env.relay.reset()
+        env.relay.on_media(payload(1))
+        await settle()
+        env.relay.reset()
+        env.link.suspend_gate.set()
+        await settle()
+        starts = [c for c in env.link.calls if isinstance(c, tuple)]
+        assert len(starts) == 1
 
     asyncio.run(main())
 
