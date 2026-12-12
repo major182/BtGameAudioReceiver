@@ -4,7 +4,7 @@ import pytest
 
 from bt_game_audio_receiver.app.presenter import STATUS_TEXT, format_text, present
 from bt_game_audio_receiver.app.session import Snapshot
-from bt_game_audio_receiver.core.failures import Failure, message_for
+from bt_game_audio_receiver.core.failures import Failure, RelayNotice, message_for, notice_for
 from bt_game_audio_receiver.core.state import State
 
 
@@ -68,3 +68,16 @@ def test_failure_shows_message_and_retry(switched: bool) -> None:
 )
 def test_format_text(rate: int | None, latency: float | None, text: str) -> None:
     assert format_text(rate, latency) == text
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [(State.WAITING, True), (State.PLAYING, True), (State.STOPPED, False)],
+)
+def test_relay_notice_is_shown_while_running(state: State, shown: bool) -> None:
+    """中継をやめた理由は、動いている間だけ出す。失敗の色にはしない（#59）。"""
+    view = present(Snapshot(state, None, "Switch 2", notice=RelayNotice.LOST))
+    msg = notice_for(RelayNotice.LOST)
+    assert not view.is_error
+    assert view.what == (msg.what if shown else "")
+    assert view.next_step == (msg.next_step if shown else "")

@@ -7,7 +7,7 @@ Qt なしで単体テストできる（CLAUDE.md 3章：入口に業務ルール
 from dataclasses import dataclass
 
 from bt_game_audio_receiver.app.session import Snapshot
-from bt_game_audio_receiver.core.failures import message_for
+from bt_game_audio_receiver.core.failures import message_for, notice_for
 from bt_game_audio_receiver.core.state import State
 
 # 窓の1行目（06 の 2.1）
@@ -28,8 +28,8 @@ _RUNNING = {State.WAITING, State.CONNECTING, State.PLAYING}
 class View:
     status: str  # 窓の1行目
     is_error: bool  # 失敗の色にするか（F-ST-02）
-    what: str  # 何が起きたか（失敗のときだけ）
-    next_step: str  # 次にやること（失敗のときだけ）
+    what: str  # 何が起きたか（失敗のとき・中継をやめたとき）
+    next_step: str  # 次にやること（失敗のとき・中継をやめたとき）
     start_enabled: bool
     stop_enabled: bool
     retry_visible: bool  # 「もう一度」（F-ST-03）
@@ -56,11 +56,16 @@ def present(snap: Snapshot) -> View:
     status = STATUS_TEXT.get(snap.state, "")
     if snap.state is State.PLAYING and snap.peer_name:
         status = f"再生中：{snap.peer_name}"
+    what = next_step = ""
+    if snap.notice is not None and snap.state in _RUNNING:
+        # 中継をやめた：失敗ではないので色は変えず、理由と次にやることを添える（#59）
+        msg = notice_for(snap.notice)
+        what, next_step = msg.what, msg.next_step
     return View(
         status=status,
         is_error=False,
-        what="",
-        next_step="",
+        what=what,
+        next_step=next_step,
         start_enabled=snap.state is State.STOPPED,
         stop_enabled=snap.state in _RUNNING,
         retry_visible=False,

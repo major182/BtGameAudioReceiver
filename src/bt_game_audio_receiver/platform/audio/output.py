@@ -108,6 +108,18 @@ def list_output_devices() -> list[OutputDevice]:  # pragma: no cover  実際の�
     return [OutputDevice(d.index, d.name) for d in _query_devices() if d.host_api == PRIMARY_API]
 
 
+def refresh_devices() -> None:  # pragma: no cover  実際の出力機器が要る
+    """出し先の一覧を読み直す。
+
+    PortAudio は起動したときの一覧と既定を覚えたままなので、作り直して読み直させる。
+    開いている出力がないときに呼ぶ（中継をやめたとき。06 の 3.5・#59）。
+    """
+    import sounddevice as sd  # noqa: PLC0415
+
+    sd._terminate()  # noqa: SLF001  sounddevice に公開の読み直しの方法がないため
+    sd._initialize()  # noqa: SLF001
+
+
 def default_output_device() -> int:  # pragma: no cover  実際の出力機器が要る
     """WASAPI の既定の出力機器の番号。"""
     import sounddevice as sd  # noqa: PLC0415

@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from bt_game_audio_receiver.app.session import Snapshot  # noqa: E402
-from bt_game_audio_receiver.core.failures import Failure  # noqa: E402
+from bt_game_audio_receiver.core.failures import Failure, RelayNotice, notice_for  # noqa: E402
 from bt_game_audio_receiver.core.state import State, StateMachine  # noqa: E402
 from bt_game_audio_receiver.platform.audio.output import OutputDevice  # noqa: E402
 from bt_game_audio_receiver.platform.store.settings import Settings, SettingsStore  # noqa: E402
@@ -187,3 +187,36 @@ def test_close_reverts_first_then_closes(
     session.machine = StateMachine()  # 戻し終わった
     w.apply_snapshot(Snapshot(State.STOPPED, None, ""))
     assert not w.isVisible()
+
+
+def test_relay_notice_shows_and_reloads_outputs(
+    env: tuple[MainWindow, FakeSession, SettingsStore, Bridge],
+) -> None:
+    """中継をやめた：お知らせを出し、出し先の一覧を読み直す。選んでいた名前は残す（#59）。"""
+    w, session, store, _ = env
+    w.output.setCurrentIndex(w.output.findText("G435"))
+    saved = store.load().output_device_name
+    calls = list(session.calls)
+    w._list_devices = lambda: [OutputDevice(3, "スピーカー")]  # G435 は消え、番号も変わった
+    w.show()  # 実際の窓と同じく、表示した状態で大きさを確かめる
+    w.apply_snapshot(Snapshot(State.WAITING, None, "", notice=RelayNotice.LOST))
+    assert w.notice.isVisibleTo(w)
+    assert notice_for(RelayNotice.LOST).what in w.notice.text()
+    # 折り返した行がすべて入る高さに合わせる（切れていた。実機）
+    assert w.notice.height() >= w.notice.heightForWidth(w.notice.width())
+    assert w.output.currentText() == "G435"  # 消えた出し先も名前だけ残す
+    assert w.output.currentData() is None
+    assert w.output.itemData(w.output.findText("スピーカー")) == 3
+    assert store.load().output_device_name == saved  # 読み直しは選び直しと扱わない
+    assert session.calls == calls  # 出し先の変更を Session へ送らない
+    # 同じお知らせの間は読み直さない。消えたら隠す
+    w._list_devices = lambda: []
+    w.apply_snapshot(Snapshot(State.PLAYING, None, "", notice=RelayNotice.LOST))
+    assert w.output.count() == 2
+    w.apply_snapshot(Snapshot(State.STOPPED, None, ""))
+    assert not w.notice.isVisibleTo(w)
+    # 選んでいた名前が新しい一覧にもあれば、それを選ぶ
+    w.output.setCurrentIndex(w.output.findText("スピーカー"))
+    w._list_devices = lambda: [OutputDevice(7, "スピーカー")]
+    w.apply_snapshot(Snapshot(State.WAITING, None, "", notice=RelayNotice.NO_KEY))
+    assert w.output.currentData() == 7
