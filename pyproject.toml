@@ -1,6 +1,6 @@
 [project]
 name = "bt-game-audio-receiver"
-version = "0.1.0"
+version = "1.0.0"
 description = "Switch 2 のゲーム音を Bluetooth で受け、PC から流すツール"
 readme = "README.md"
 requires-python = "==3.14.7"
