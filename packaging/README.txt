@@ -1,7 +1,7 @@
 BtGameAudioReceiver {VERSION}
-ゲーム機の Bluetooth の音を、PC で受けてPCで再生流すツール
+ゲーム機(例:Switch2)の Bluetooth の音を、PC で受けて再生するツール
 
-■ 使える 環境
+■ 使える環境
 - Windows 11
 - Bluetoothを搭載したPC
 
@@ -13,7 +13,7 @@ BtGameAudioReceiver {VERSION}
 　※初めて起動するときに「PC を保護しました」が出たら、「詳細情報」→「実行」を押す
 2. 窓の「出し先」で、音を流す先（PC のスピーカー・ヘッドホン・Bluetooth のイヤホン）を選ぶ
 3. 「開始」を押す。管理者の確認（BtGameAudioReceiver）が出たら「はい」を押す
-4. Switch 2 の Bluetooth の設定から「BtGameAudioReceiver」をペアリング登録する
+4.ゲーム機 の Bluetooth の設定から「BtGameAudioReceiver」をペアリング登録する
 5. 使い終わったら「停止」か窓の × を押す。Bluetooth が Windows に戻ります。
 
 
