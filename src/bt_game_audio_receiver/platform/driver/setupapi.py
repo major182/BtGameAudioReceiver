@@ -9,6 +9,7 @@ Windows の関数を直接呼ぶ薄い層なので、単体テストでは差し
 """
 
 import ctypes
+import logging
 import time
 from ctypes import wintypes as wt
 
@@ -21,10 +22,13 @@ USBDEVICE_CLASS = "{88bae032-5a81-49f0-bc3d-a4ff138216d6}"  # 「USB デバイ�
 _SPDIT_CLASSDRIVER = 1
 _DI_ENUMSINGLEINF = 0x00010000
 _DI_FLAGSEX_ALLOWEXCLUDEDDRVS = 0x00000800
+_SPDRP_SERVICE = 0x04
 _SPDRP_CLASSGUID = 0x08
 _CM_GETIDLIST_FILTER_ENUMERATOR = 0x1
 _CM_REENUMERATE_SYNCHRONOUS = 0x1
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceNotFoundError(OSError):
@@ -96,6 +100,7 @@ def _load() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL]:
         "SetupDiBuildDriverInfoList": [p, p, wt.DWORD],
         "SetupDiEnumDriverInfoW": [p, p, wt.DWORD, wt.DWORD, p],
         "SetupDiSetDeviceRegistryPropertyW": [p, p, wt.DWORD, p, wt.DWORD],
+        "SetupDiGetDeviceRegistryPropertyW": [p, p, wt.DWORD, p, p, wt.DWORD, p],
         "SetupDiDestroyDeviceInfoList": [p],
     }.items():
         f = getattr(setupapi, name)
@@ -215,7 +220,52 @@ class SetupApiDriver:
         finally:
             self._setupapi.SetupDiDestroyDeviceInfoList(hdi)
 
+    def service(self) -> str:
+        """部品にいま入っているドライバーのサービスの名前（WinUSB なら「WinUSB」）。"""
+        hdi, dev = self._open()
+        try:
+            buf = ctypes.create_unicode_buffer(256)
+            ok = self._setupapi.SetupDiGetDeviceRegistryPropertyW(
+                hdi, ctypes.byref(dev), _SPDRP_SERVICE, None, buf, ctypes.sizeof(buf), None
+            )
+            return buf.value if ok else ""
+        finally:
+            self._setupapi.SetupDiDestroyDeviceInfoList(hdi)
+
     def revert(self) -> None:
+        """Windows のドライバーに戻す（#70）。
+
+        まず、部品はそのままにして、Windows に一番合うドライバー（Realtek）を入れ直させる。
+        部品を取り外すと、その下のペアリング済みの機器の登録（音楽・リモコン・通話・音の出し先）
+        まで消え、次にイヤホンをつないだとき Windows が「セットアップ」し直すため。
+        入れ直せない・WinUSB のまま残るときだけ、部品を外して探し直させる（必ず戻すため）。
+        """
+        try:
+            self._reinstall_best_driver()
+            if self.service().lower() != "winusb":
+                return
+            logger.warning("入れ直しても WinUSB のままでした。部品を外して戻します")
+        except OSError:
+            logger.warning("ドライバーを入れ直せませんでした。部品を外して戻します", exc_info=True)
+        self._uninstall_and_rescan()
+
+    def _reinstall_best_driver(self) -> None:
+        hdi, dev = self._open()
+        try:
+            reboot = wt.BOOL(0)
+            # 入れるドライバーを渡さないと、Windows が持っている中から一番合うものを選ぶ
+            # （WinUSB は、部品の ID に合う候補ではないので選ばれない）
+            _check(
+                self._newdev.DiInstallDevice(
+                    None, hdi, ctypes.byref(dev), None, 0, ctypes.byref(reboot)
+                ),
+                "元のドライバーの入れ直し",
+            )
+        finally:
+            self._setupapi.SetupDiDestroyDeviceInfoList(hdi)
+        self._wait_present()
+
+    def _uninstall_and_rescan(self) -> None:
         """部品を外して Windows に探し直させる。順位の高い Realtek のドライバーが自動で入る。"""
         hdi, dev = self._open()
         try:
@@ -232,7 +282,10 @@ class SetupApiDriver:
         if self._cfgmgr.CM_Locate_DevNodeW(ctypes.byref(root), None, 0):
             raise OSError("部品の探し直しを始められませんでした")
         self._cfgmgr.CM_Reenumerate_DevNode(root, _CM_REENUMERATE_SYNCHRONOUS)
-        # 探し直しの直後は部品がまだ見えないことがあるので、少し待って確かめる
+        self._wait_present()
+
+    def _wait_present(self) -> None:
+        # 入れ直し・探し直しの直後は部品がまだ見えないことがあるので、少し待って確かめる
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             try:
