@@ -259,7 +259,7 @@ S-6 の試作（04 の8章）で確かめた形を、本体の部品に収める
 - PyInstaller 6.22.3 で、フォルダー形式（onedir）の実行ファイルを作り、zip にして配る（`tools/build.ps1`・`packaging/BtGameAudioReceiver.spec`）。1ファイル形式は起動のたびに中身を一時フォルダーへ展開するので、同じ実行ファイルを `--driver-helper` つきで起動する切り替え係の分まで遅くなるため
 - 実行ファイルにバージョン情報（製品名・説明「BtGameAudioReceiver」、版は `pyproject.toml` の version）を入れる。Windows の管理者の確認の画面には、この名前が出る（`python.exe` ではなく）。証明書で署名しないので、発行元は「不明」と出る
 - exe と同じ階層に、使う人向けの説明 `README.txt` を置く。元は `packaging/README.txt` で、作るときに版の番号を書き込み、メモ帳で読みやすいよう改行を CRLF・BOM つき UTF-8 にする。GitHub の README の使い方を直したら、こちらも合わせて直す
-- exe と同じ階層に `License.txt` を置き、このツールが実際に使っている部品（Python・Qt・PyAV と FFmpeg・numpy・sounddevice と PortAudio・Bumble とその使う部品・libusb・PyWinRT）のライセンスの一覧と全文をまとめる。`tools/build.ps1` が、各部品の dist-info と `packaging/licenses/`（LGPL 3・GPL 3・PortAudio の原本）から集める。配布物に入っていても使っていないもの（PyAV に同梱の libx264・libx265 などの動画のエンコーダー）は載せない（利用者の決定。条件を満たさないおそれを承知のうえ。Issue #75）
+- exe と同じ階層に `License.txt` を置き、このツールが使っている部品のライセンスの一覧と全文をまとめる。`tools/collect_licenses.py`（`tools/build.ps1` から呼ぶ）が、`uv export` で本体が使う部品（開発の道具を除く）を取り出し、版・種類・文を各部品の dist-info から集める。部品の名前と版を手で書かないので、uv.lock を上げてもそのまま動く。dist-info に文がない・足りない部品（Qt の LGPL 3・GPL 3、pyserial）と、dist-info を持たない同梱物（FFmpeg・PortAudio・libusb）は `packaging/licenses/` の原本で補う。文が見つからない部品があれば止まる（載せ漏れの検査。UT-14-01）。同じ文は最初の1回だけ載せる。配布物に入っていても使っていないもの（PyAV に同梱の libx264・libx265 などの動画のエンコーダー）は載せない（利用者の決定。条件を満たさないおそれを承知のうえ。Issue #75）
 - 配布版は 1.0.0 から始める。zip は約 124 MB（numpy・PyAV・Qt の DLL が大半）
 
 ## 5. 画面（F-UI-01・02）

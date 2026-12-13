@@ -43,7 +43,9 @@ line-ending = "lf"
 [tool.mypy]
 python_version = "3.14"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "tools"]
+# tests から tools の道具（collect_licenses など）を読み込むため
+mypy_path = "tools"
 
 # sounddevice は型の情報（py.typed）を持たない。使う所は Protocol（Stream）で型を決めて受ける
 [[tool.mypy.overrides]]
