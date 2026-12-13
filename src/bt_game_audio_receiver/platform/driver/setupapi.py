@@ -242,9 +242,11 @@ class SetupApiDriver:
         """
         try:
             self._reinstall_best_driver()
-            if self.service().lower() != "winusb":
+            service = self.service().lower()
+            # 名前を読めない（""）ときは、ドライバーが入っていない恐れがあるので戻せたとみなさない
+            if service and service != "winusb":
                 return
-            logger.warning("入れ直しても WinUSB のままでした。部品を外して戻します")
+            logger.warning("入れ直した後のドライバーが %r でした。部品を外して戻します", service)
         except OSError:
             logger.warning("ドライバーを入れ直せませんでした。部品を外して戻します", exc_info=True)
         self._uninstall_and_rescan()
@@ -261,6 +263,10 @@ class SetupApiDriver:
                 ),
                 "元のドライバーの入れ直し",
             )
+            # 「再起動が要る」は、Windows が部品を使っていて入れ直しが終わっていない印。
+            # 外して探し直すほうへ回す（切り替えの DeviceInUseError と同じ見分け方）
+            if reboot.value:
+                raise OSError("元のドライバーの入れ直しに再起動が要ると返りました")
         finally:
             self._setupapi.SetupDiDestroyDeviceInfoList(hdi)
         self._wait_present()
