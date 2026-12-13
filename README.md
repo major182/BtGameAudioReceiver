@@ -32,17 +32,21 @@
 
 ## 利用方法
 
-- 開発中です。配布用の実行ファイルはまだありません
-- 開発環境（[uv](https://docs.astral.sh/uv/) 0.12.21）から次のように起動できます
+- [Releases](https://github.com/major182/BtGameAudioReceiver/releases) から `BtGameAudioReceiver-<版>.zip` を受け取り、好きな場所に展開して、中の `BtGameAudioReceiver.exe` を起動します（インストールは要りません）
+- 証明書で署名していないため、初めて起動するときに Windows の「PC を保護しました」が出ることがあります。「詳細情報」→「実行」で起動できます
+- 「開始」を押すと管理者の確認（プログラム名「BtGameAudioReceiver」）が出ます。そのあと Switch 2 の Bluetooth の設定から `BtGameAudioReceiver` を登録してください
+- 使い終わったら「停止」か窓の × で、Bluetooth が Windows に戻ります
+- 窓の「音量」で、ツールの中の音量を変えられます。音量は出し先ごとに覚え、次に起動したときも同じ出し先なら前の音量になります
+
+### 開発環境から動かす・配布版を作る
+
+[uv](https://docs.astral.sh/uv/) 0.12.21 で動かします。開発版は Switch 2 に `BtGameAudioReceiver-dev` の名前で出て、設定も配布版と別に保存します。
 
 ```powershell
 uv sync
-uv run python -m bt_game_audio_receiver
+uv run python -m bt_game_audio_receiver          # 開発版を起動する
+powershell -ExecutionPolicy Bypass -File tools/build.ps1   # 配布版を作る（dist\BtGameAudioReceiver-<版>.zip）
 ```
-
-- 「開始」を押すと管理者の確認が出ます。そのあと Switch 2 の Bluetooth の設定から `BtGameAudioReceiver-dev` を登録してください
-- 使い終わったら「停止」か窓の × で、Bluetooth が Windows に戻ります
-- 窓の「音量」で、ツールの中の音量を変えられます。音量は出し先ごとに覚え、次に起動したときも同じ出し先なら前の音量になります
 
 ### Bluetooth のイヤホン・ヘッドホンで聞く
 

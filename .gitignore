@@ -48,3 +48,9 @@ phone_addr.txt
 
 # Q-07 の試験の記録
 scripts/result.txt
+
+# 配布版の生成物（tools/build.ps1）
+build/
+dist/
+packaging/version_info.txt
+__pycache__/
