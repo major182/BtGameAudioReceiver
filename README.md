@@ -3,7 +3,7 @@
 ## はじめに
 
 - 本リポジトリは、個人の開発として major182 が作っている Windows 用のツール「BtGameAudioReceiver」に関するものです
-- **開発中です。** まだ使える状態ではありません（[利用方法](#利用方法)）
+- 配布版（1.0.0）を [Releases](https://github.com/major182/BtGameAudioReceiver/releases) で配っています（[利用方法](#利用方法)）
 - Nintendo Switch は任天堂の商標です。本ツールは任天堂とは関係のない、非公式のツールです
 
 ## コンセプト
@@ -14,12 +14,15 @@
 
 ## アプリ概要
 
+![起動した直後の窓（停止中。出し先と音量を選べる）](docs/images/main-window.png)
+
 - PC を Bluetooth のヘッドホンとして振る舞わせ、ゲーム機の音を受け取って流すツールです
 - 使う間だけ、PC に内蔵の Bluetooth の部品のドライバーを WinUSB に切り替え、ツールが直接動かします。終わったら Windows に戻します
-- 主な機能（予定）は次のとおりです
+- 主な機能は次のとおりです
   - 「開始」を押すだけで、ゲーム機から見つけられる状態になる
   - 今の状態と、失敗したときの「何が起きたか・次にやること」を、いつも窓に出す
   - 音の出し先（PC のスピーカー・ヘッドホン、Bluetooth のイヤホン）を窓の中で切り替える
+  - 窓の中で音量を変えられる（出し先ごとに覚える）
   - 遅れを小さく抑える。小さな窓1枚のシンプルなツール
 - 詳しくは [要件定義書](docs/01_requirements.md) をご覧ください
 
@@ -27,7 +30,7 @@
 
 - 開発言語：Python 3.14
 - 対象の OS：Windows 11
-- 対象の PC：内蔵の Bluetooth が USB でつながっている PC
+- 対象の PC：Bluetooth 搭載の PC
 - 使う技術の詳細は [技術選定書](docs/02_tech-stack.md) をご覧ください
 
 ## 利用方法
@@ -81,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File tools/build.ps1   # 配布版を作る�
 | 項目 | 内容 |
 |---|---|
 | OS | Windows 11 Pro |
-| Bluetooth の部品 | Realtek RTL8822C（USB 接続） |
+| Bluetooth の部品 | Realtek RTL8822C（マザーボードに内蔵） |
 | セキュアブート | **無効**（有効な PC では確かめていません） |
 | テストモード | 使っていない（ドライバーの署名の確認は有効） |
 
