@@ -35,6 +35,10 @@ if ($LASTEXITCODE -ne 0) { Write-Host '失敗：pyinstaller'; exit $LASTEXITCODE
 $readme = [IO.File]::ReadAllText("$root\packaging\README.txt").Replace('{VERSION}', $text) -replace "`r?`n", "`r`n"
 [IO.File]::WriteAllText("$root\dist\BtGameAudioReceiver\README.txt", $readme, (New-Object Text.UTF8Encoding $true))
 
+# このツールが使っている部品のライセンスを License.txt にまとめて exe の隣に置く（Issue #75）
+uv run python tools/collect_licenses.py "$root\dist\BtGameAudioReceiver\License.txt" $text
+if ($LASTEXITCODE -ne 0) { Write-Host '失敗：ライセンスの文を集められません'; exit $LASTEXITCODE }
+
 $zip = "dist\BtGameAudioReceiver-$text.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path dist\BtGameAudioReceiver -DestinationPath $zip
