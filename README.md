@@ -32,7 +32,7 @@
 
 ## 利用方法
 
-- [Releases](https://github.com/major182/BtGameAudioReceiver/releases) から `BtGameAudioReceiver-<版>.zip` を受け取り、好きな場所に展開して、中の `BtGameAudioReceiver.exe` を起動します（インストールは要りません）
+- [Releases](https://github.com/major182/BtGameAudioReceiver/releases) から `BtGameAudioReceiver-<版>.zip` を受け取り、好きな場所に展開して、中の `BtGameAudioReceiver.exe` を起動します（インストールは要りません）。同じフォルダーの `README.txt` に使い方をまとめています
 - 証明書で署名していないため、初めて起動するときに Windows の「PC を保護しました」が出ることがあります。「詳細情報」→「実行」で起動できます
 - 「開始」を押すと管理者の確認（プログラム名「BtGameAudioReceiver」）が出ます。そのあと Switch 2 の Bluetooth の設定から `BtGameAudioReceiver` を登録してください
 - 使い終わったら「停止」か窓の × で、Bluetooth が Windows に戻ります

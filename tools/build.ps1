@@ -31,6 +31,10 @@ VSVersionInfo(
 uv run --with pyinstaller==6.22.3 pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/BtGameAudioReceiver.spec
 if ($LASTEXITCODE -ne 0) { Write-Host '失敗：pyinstaller'; exit $LASTEXITCODE }
 
+# 使う人向けの説明を exe の隣に置く。版を書き込み、メモ帳で読みやすいよう改行を CRLF・BOM つき UTF-8 にする
+$readme = [IO.File]::ReadAllText("$root\packaging\README.txt").Replace('{VERSION}', $text) -replace "`r?`n", "`r`n"
+[IO.File]::WriteAllText("$root\dist\BtGameAudioReceiver\README.txt", $readme, (New-Object Text.UTF8Encoding $true))
+
 $zip = "dist\BtGameAudioReceiver-$text.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 Compress-Archive -Path dist\BtGameAudioReceiver -DestinationPath $zip
